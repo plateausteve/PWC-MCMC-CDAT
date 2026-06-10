@@ -10,3 +10,6 @@
 # Generated outputs stay local.
 Out/*
 !Out/.gitkeep
+
+# RStudio/RPubs deployment metadata
+rsconnect/
