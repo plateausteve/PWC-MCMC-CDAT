@@ -33,8 +33,6 @@ Some packages, especially `rstan` and `brms`, may require a working C++ toolchai
 
 `Presentation/` contains the Quarto RevealJS slide source, rendered slide files, and presentation assets.
 
-`Archived/` contains earlier or exploratory scripts retained for provenance. These are not the recommended entry points for replication.
-
 `rsconnect/`, if present in a local copy, contains RPubs/RStudio deployment metadata. It is not required to reproduce the analyses.
 
 ## Recommended Analysis Order
@@ -114,6 +112,6 @@ The deck depends on analysis outputs saved in `Out/`, so run the analysis workfl
 
 ## Version-Control Notes
 
-Generated outputs, hidden local files, and local RStudio project files are intentionally ignored. In particular, the repository keeps the `Out/` folder structure but does not track the files generated inside `Out/`.
+Generated outputs, hidden local files, local RStudio project files, local archived files, and deployment metadata are intentionally ignored. In particular, the repository keeps the `Out/` folder structure but does not track the files generated inside `Out/`.
 
 This means a fresh clone contains the source files and data needed to rerun the workflow, but not the full set of local cached model fits and rendered output files.

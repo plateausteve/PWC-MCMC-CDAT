@@ -12,5 +12,8 @@ Out/*
 !Out/.gitkeep
 *.log
 
+# Local archived/exploratory files
+Archived/
+
 # RStudio/RPubs deployment metadata
 rsconnect/
