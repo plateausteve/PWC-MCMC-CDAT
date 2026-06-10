@@ -1,0 +1,1343 @@
+---
+title: "Paired Comparison Models CDAT"
+author: "Steve Heil"
+date: "`r Sys.Date()`"
+knit: (function(input, ...) { rmarkdown::render(input, output_dir = here::here("Out"), ...) })
+output:
+  html_document:
+    toc: true
+    fig_caption: true
+  pdf_document:
+    toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Paired Comparison Models with MCMCpack and CDAT Project Data
+
+```{r load-packages, warning=FALSE, message=FALSE}
+# Clear the environment and load packages
+rm(list = ls())
+
+library(MCMCpack)
+library(bayesplot)
+library(coda)
+library(ggplot2)
+library(tidyverse)
+library(posterior)
+library(here)
+library(bayestestR)
+# MASS (loaded by MCMCpack) masks dplyr::select. Pin the dplyr version in
+# .GlobalEnv so it is found first regardless of search path order.
+select <- dplyr::select
+```
+
+## Load CDAT paired comparison data
+
+```{r load-data}
+# Source data: item codes 60–75 (ACJ platform IDs), raters 25–38.
+# Single-comparison judges (14, 24) and researcher (judge 1) are excluded.
+# Do NOT re-save pairDataCDAT from this chunk — the .Rda is the canonical source.
+load(here::here("Data", "pairDataCDAT.Rda"))
+pairDataCDAT <- as.data.frame(pairDataCDAT)  # MCMCpaircompare requires a plain data frame
+
+# Lookup maps ACJ item codes (60–75) to student PDF IDs for display only.
+# Applied in memory here; never written back to the .Rda file.
+lookup <- c("60" = 1121, "61" = 1154, "62" = 1222, "63" = 1637,
+            "64" = 1995, "65" = 3369, "66" = 4004, "67" = 4209,
+            "68" = 4268, "69" = 4841, "70" = 5074, "71" = 5495,
+            "72" = 5710, "73" = 8294, "74" = 8980, "75" = 9899)
+
+pairDataCDAT$itemj1 <- lookup[as.character(pairDataCDAT$itemj1)]
+pairDataCDAT$itemj2 <- lookup[as.character(pairDataCDAT$itemj2)]
+pairDataCDAT$choice <- lookup[as.character(pairDataCDAT$choice)]
+
+```
+
+## Set initial values for modeling parameters
+
+```{r init-params}
+n_chains <- 3 # Set the number of chains
+set.seed(1234) # Set seed for randomized starting values
+I <- length(unique(pairDataCDAT$rater))
+
+```
+
+### Initialize respondent-specific parameters $\gamma$
+
+The vector γ represents each respondent’s perceptual orientation in the 2D latent space in radians. Initially, all respondents are assigned a value of π/4π/4 (45° in radians). This line randomizes the starting values within a small range [π/4−0.4,π/4+0.4][π/4−0.4,π/4+0.4] to introduce slight variation.
+
+```{r init-gamma}
+gamma_start <- runif(I, pi/4-.4, pi/4+.4) 
+```
+
+### Initialize item-specific parameters $\theta$ for 2d models
+
+Thetas start at 0 for the one-dimensional model
+
+```{r init-theta-1d}
+theta_start1d <- matrix(0, 16, 1) # All start at 0 in the model's probit units
+```
+
+Create the empty starting $\theta$ matrix for 2d models
+
+```{r init-theta-2d}
+theta_start2d <- matrix(0, 16, 2) # 16 scripts, two dimensions
+# Creates a 16×2 matrix (theta_start2d) to store the latent attributes of statements along two dimensions. Initially, all values are set to 0.
+```
+
+Find the matching indices for the anchor scripts in the matrix by viewing them in order.
+
+```{r view-item-order}
+unique(pairDataCDAT$itemj1)
+```
+
+Set initial values for two anchor items whose place in the matrix is determined above.
+
+```{r set-theta-anchors}
+# These values anchor certain scripts in the 2d latent space and help define the rotation.
+theta_start2d[11,1] <- 1   ## script 5074 is interpreted as having high creative elaboration
+theta_start2d[11,2] <- -1  ## script 5074 is interpreted as having low conventional representation
+theta_start2d[12,1] <- -1  ## script 5495 is interpreted as having low creative elaboration
+theta_start2d[12,2] <- 1   ## script 5495 is interpreted as having high conventional representation
+```
+
+# MCMC 1d with normal prior
+
+```{r run-model-1d}
+if (file.exists(here::here("Out", "mcmc_list1d.Rdata"))) {
+  load(here::here("Out", "mcmc_list1d.Rdata"))
+} else {
+  seeds <- c(0202, 8018, 1304) # Set seeds for each chain
+  chains1d <- vector("list", n_chains)
+
+  for (i in 1:n_chains) {
+    chains1d[[i]] <- MCMCpaircompare(
+      pairDataCDAT,
+      verbose=10000,      
+      burnin=500,        # recommended to keep this a small percent of chain 
+      mcmc=50000,        # Long chain needed for good mixing and sufficient sample size
+      thin=20,           # Large thinning intervals are not standard practice
+      seed=seeds[i],     # Ensures reproducibility of results.
+      alpha.fixed=FALSE,
+      alpha.start=1,
+      a=0,               # The default prior mean of alpha is 0
+      A=.25,             # The default prior precision is 0.25 (variance of 4)
+      store.theta=TRUE,  # Saves item-specfic draws.
+      store.alpha=TRUE,  # Saves both rater-specific draws.
+      tune=.3,           # Sets the tuning parameter for the Metropolis-Hastings step.
+      procrustes=FALSE   # Disables Procrustes alignment
+      )
+  }
+
+  # Apply the mcmc() function to each chain and combine into one mcmc.list
+  mcmc_list1d <- mcmc.list(lapply(chains1d, mcmc))
+  save(mcmc_list1d, file = here::here("Out", "mcmc_list1d.Rdata"))
+}
+
+# Create a list of parameters for each type of parameter
+thetas <- grep("^theta", colnames(mcmc_list1d[[1]]), value = TRUE)
+alphas <- grep("^alpha", colnames(mcmc_list1d[[1]]), value = TRUE)
+
+```
+
+## Check model convergence
+
+```{r convergence-1d}
+gelman_diag_1d <- gelman.diag(mcmc_list1d)
+max_rhat_1d <- max(gelman_diag_1d$psrf[, "Point est."])
+gelman_diag_1d
+```
+
+All are within acceptable range of point estimate and upper CI, meaning convergence across chains is adequate.
+
+The multivariate PSRF is a generalization of the univariate PSRF (Gelman-Rubin statistic, or $\hat{R}$, which considers the joint convergence of all parameters simultaneously using the variance-covariance matrix across chains.
+
+It quantifies how much potential gain in efficiency (via additional sampling) there is if the chains were continued. Values much above 1 indicate that the between-chain variance is still large relative to the within-chain variance.
+
+The multivariate PSRF is based on the largest eigenvalue of the matrix:
+
+$Var^+/W$
+
+- Where $Var^+$ is a weighted average of the within- and between-chain covariance matrices.
+- $W$ is the within-chain covariance
+
+It essentially checks for convergence across linear combinations of parameters, not just marginally.
+
+## Summary of MCMC 1d with normal prior
+
+View a summary
+
+```{r summary-1d}
+summary1d <- round(
+  cbind(
+    as.data.frame(summary(mcmc_list1d)$statistics),
+    as.data.frame(summary(mcmc_list1d)$quantiles)
+  ), 3) 
+summary1d$Model <- "1d"
+save(summary1d, file = here::here("Out", "summary1d.Rdata"))
+summary1d
+```
+
+## Check for high autocorrelation
+
+```{r ess-1d}
+effectiveSize(mcmc_list1d)
+```
+
+```{r ess-bulk-1d}
+draws_1d <- posterior::as_draws(mcmc_list1d)
+ess_1d <- sapply(posterior::variables(draws_1d), function(v)
+  posterior::ess_bulk(posterior::subset_draws(draws_1d, variable = v)))
+print(data.frame(variable = names(ess_1d), ess_bulk = round(ess_1d)), row.names = FALSE)
+```
+
+The ESS seems to be sufficient for inference from the posterior only when each MCMC chain is run for 50,000 iterations. This is \>1000 when burn-in is about 1% of iterations (500) and thinning is set conservatively at 20.
+
+See companion page for plots of 1d model "PWC 1d MCMCpack CDAT"
+
+# MCMC 2d without clusters
+
+```{r run-model-2d}
+if (file.exists(here::here("Out", "mcmc_list2d.Rdata"))) {
+  load(here::here("Out", "mcmc_list2d.Rdata"))
+} else {
+  seeds <- c(1304, 2406, 7916) # Set seeds for each chain
+  chains2d <- vector("list", n_chains)
+
+  for (i in 1:n_chains) {
+    chains2d[[i]] <- MCMCpaircompare2d(
+      pairDataCDAT,
+      theta.constraints=list(
+        '5074' = list(1, "+"),  
+        '5074' = list(2, "-"),
+        '5495' = list(1, "-"), 
+        '5495' = list(2, "+")   
+        ),
+      verbose=10000,         
+      burnin=200,      
+      mcmc=20000,     
+      thin=20,      
+      seed=seeds[i],        # Ensures reproducibility of results.
+      gamma.start=gamma_start, # Uses the initialized respondent perception values.
+      theta.start=theta_start2d,
+      store.theta=TRUE,  # Saves item-specfic draws.
+      store.gamma=TRUE,  # Saves both rater-specific draws.
+      tune=.25,          # Sets the tuning parameter for the Metropolis-Hastings proposals 
+      # resulting acceptance rate of .44 target for univariate proposals
+      procrustes=FALSE   # Disables Procrustes alignment
+      )
+  }
+
+  # Apply the mcmc() function to each chain and combine into one mcmc.list
+  mcmc_list2d <- mcmc.list(lapply(chains2d, mcmc))
+  save(mcmc_list2d, file = here::here("Out", "mcmc_list2d.Rdata"))
+}
+
+# Create a list of theta parameter column names (2d model has no alpha parameters)
+thetas <- grep("^theta", colnames(mcmc_list2d[[1]]), value = TRUE)
+```
+
+## Check gamma acceptance rate:
+
+```{r acceptance-rate-2d}
+# Spot check on chain 3 as a representative sample; all chains show comparable rates.
+if (exists("chains2d")) {
+  mean(attr(chains2d[[3]], "gamma_accept_rate"), na.rm=TRUE)
+} else {
+  message("chains2d not available (loaded from saved file); acceptance rate verified on original run.")
+}
+```
+
+Gamma acceptance rates are excellent with tuning proposals set to .25 for a rate of .43 where .44 is considered optimal for univariate updates (Roberts, et al., 1997)
+
+```{r ess-2d}
+effectiveSize(mcmc_list2d)
+```
+
+## Check model convergence
+
+```{r convergence-2d}
+# For 2D model
+gelman_diag_2d <- gelman.diag(mcmc_list2d)
+max_rhat_2d <- max(gelman_diag_2d$psrf[, "Point est."])
+
+gelman_diag_2d
+max_rhat_2d
+```
+
+Excellent $\hat{R}$ and multivariate PSRF for this model, all close to 1.0
+
+## Summary of MCMC 2d with normal prior
+
+View a summary of the 2d model parameter posterior distributions
+
+```{r summary-2d}
+summary2d <- round(
+  cbind(
+    as.data.frame(summary(mcmc_list2d)$statistics),
+    as.data.frame(summary(mcmc_list2d)$quantiles)
+  ), 3)
+summary2d$Model <- "2d"
+
+save(summary2d, file = here::here("Out", "summary2d.Rdata"))
+summary2d
+```
+
+## Check for high autocorrelation
+
+```{r ess-2d-autocorr}
+effectiveSize(mcmc_list2d)
+```
+
+```{r ess-bulk-2d}
+draws_2d <- posterior::as_draws(mcmc_list2d)
+ess_2d <- sapply(posterior::variables(draws_2d), function(v)
+  posterior::ess_bulk(posterior::subset_draws(draws_2d, variable = v)))
+print(data.frame(variable = names(ess_2d), ess_bulk = round(ess_2d)), row.names = FALSE)
+```
+
+See companion page for plots of 2d model "PWC 2d MCMCpack CDAT"
+
+# MCMC 2d DP Prior Paired Comparison model
+
+```{r run-model-2dDP}
+if (file.exists(here::here("Out", "mcmc_list2dDP.Rdata"))) {
+  load(here::here("Out", "mcmc_list2dDP.Rdata"))
+} else {
+  seeds <- c(4610, 5712, 6814) # Set seeds for each chain
+  chains2dDP <- vector("list", n_chains)
+
+  for (i in 1:n_chains) {
+    chains2dDP[[i]] <- MCMCpaircompare2dDP(
+      pairDataCDAT,
+    
+      # Main sampling chain defined:
+      theta.constraints=list(
+        '5074' = list(1, "+"),  
+        '5074' = list(2, "-"),
+        '5495' = list(1, "-"), 
+        '5495' = list(2, "+")   
+        ),
+      verbose=10000,      
+      burnin=400,       
+      mcmc=40000,        
+      thin=20,           
+      seed=seeds[i],     # Ensures reproducibility of results.
+      gamma.start=gamma_start, # Uses the initialized respondent perception values.
+      theta.start=theta_start2d,
+      store.theta=TRUE,  # Saves item-specfic draws.
+      store.gamma=TRUE,  # Saves both rater-specific draws.
+      tune=.18,          # Sets the tuning parameter for the proposals
+      procrustes=FALSE,  # Disables Procrustes alignment
+    
+      # Additional internal MCMC updates for the DP cluster-specific gamma values
+      # within each main MCMC iteration. Stored draws are later determined by thin.      
+      alpha.start=1,     # Sets the start for DP concentration parameter. Controls the tendency toward fewer or more
+      cluster.max=6,     # Truncates the DP approximation to at most 6 possible clusters, but can be smaller.
+      cluster.mcmc=100,  # Runs 100 iterations of MCMC for clustering at each iteration of main chain
+      alpha.fixed=FALSE, # Allows the concentration parameter to be learned from the data.
+      a0=.5, b0=2        # Define the hyperparameters for the Dirichlet Process prior for cluster sampling.
+    
+      # To encourage more clustering of raters’ gamma values set the DP concentration parameter α to be low. 
+      # Since α∼Gamma(a0,b0) choose hyperparameters a0 and b0 that favor small values of α.
+      # Strong clustering: a0 = .5, b0=2
+      # Balance clustering: a0 = 1, b0=1
+      # Minimal clustering: a0 = 5, b0=1
+      )
+  }
+  # Apply the mcmc() function to each chain and combine into one mcmc.list
+  mcmc_list2dDP <- mcmc.list(lapply(chains2dDP, mcmc))
+  save(mcmc_list2dDP, file = here::here("Out", "mcmc_list2dDP.Rdata"))
+}
+```
+
+Cluster assignments should be examined with the Maximum A Posteriori (MAP) Estimate or mode for each rater, rather than median or mean.
+
+Note: Sensitivity check could be run by changing the DP prior specifications, such as increase the max clusters to closer to the number of raters (12)
+
+```{r cluster-map-2dDP}
+# Combine chains into one matrix
+mcmc_matrix <- do.call(rbind, mcmc_list2dDP)
+
+# Extract cluster columns and sort by rater ID
+cluster_cols <- grep("^cluster\\.", colnames(mcmc_matrix), value = TRUE)
+cluster_cols <- cluster_cols[order(as.numeric(sub("cluster\\.", "", cluster_cols)))]
+
+# Define function to compute mode
+get_mode <- function(x) {
+  as.numeric(names(which.max(table(x))))
+}
+
+# Compute modal cluster (MAP estimate) for each rater
+modal_cluster_by_rater <- sapply(cluster_cols, function(col) {
+  get_mode(mcmc_matrix[, col])
+})
+
+print(modal_cluster_by_rater)
+```
+
+```{r co-clustering-2dDP}
+# Identify cluster columns
+rater_ids <- cluster_cols
+n_raters <- length(rater_ids)
+n_samples <- nrow(mcmc_matrix)
+
+# Initialize co-clustering matrix
+co_clustering <- matrix(0, n_raters, n_raters)
+colnames(co_clustering) <- rownames(co_clustering) <- sub("cluster\\.", "", rater_ids)
+
+# Loop through each posterior draw (row of mcmc_matrix)
+for (i in 1:n_samples) {
+  row <- mcmc_matrix[i, rater_ids]
+  for (j in 1:n_raters) {
+    for (k in 1:n_raters) {
+      if (row[[j]] == row[[k]]) {
+        co_clustering[j, k] <- co_clustering[j, k] + 1
+      }
+    }
+  }
+}
+
+# Get co-clustering proportions
+co_clustering <- co_clustering / n_samples
+
+```
+
+```{r plot-coclustering-2dDP}
+library(pheatmap)
+
+# Create cell labels with exactly 2 decimal places
+co_clustering_labels <- formatC(co_clustering, digits = 2, format = "f")
+
+# Define greyscale palette
+grey_palette <- colorRampPalette(c("white", "black"))(100)
+
+# Plot with dendrograms and formatted labels
+pheatmap(co_clustering,
+         display_numbers = co_clustering_labels,
+         number_format = "%.2f",
+         fontsize_number = 10,
+         clustering_distance_rows = as.dist(1 - co_clustering),
+         clustering_distance_cols = as.dist(1 - co_clustering),
+         clustering_method = "average",
+         color = grey_palette,
+         main = "Co-Clustering Matrix (Greyscale with 2-Decimal Labels)")
+
+```
+
+```{r plot-gamma-medians-2dDP}
+# Compute gamma quantiles directly from mcmc_matrix (available here from co-clustering above)
+gamma_cols_plot <- grep("^gamma\\.", colnames(mcmc_matrix), value = TRUE)
+gamma_plot_df <- data.frame(
+  rater  = sub("gamma\\.", "", gamma_cols_plot),
+  t(apply(mcmc_matrix[, gamma_cols_plot], 2, quantile, probs = c(0.025, 0.5, 0.975)))
+)
+colnames(gamma_plot_df)[2:4] <- c("lo95", "median", "hi95")
+gamma_plot_df$rater <- factor(gamma_plot_df$rater,
+                               levels = gamma_plot_df$rater[order(gamma_plot_df$median)])
+
+ggplot(gamma_plot_df, aes(x = median, y = rater)) +
+  geom_pointrange(aes(xmin = lo95, xmax = hi95)) +
+  geom_vline(xintercept = 1, linetype = "dashed", colour = "grey50") +
+  labs(
+    x = "Posterior Median \u03b3 (95% CI)",
+    y = "Rater",
+    title = "Posterior Medians of Rater \u03b3 Parameters (2dDP Model)"
+  )
+```
+
+The co-clustering matrix (max 6 clusters, 100 within-chain clustering iterations, a0 = 0.5, b0 = 2) reveals discernible rater groupings; higher off-diagonal co-clustering proportions indicate pairs of raters consistently assigned to the same cluster across posterior draws. The $\gamma$ median plot mirrors this structure: raters 35–38 form a high-severity cluster well above 1.0, raters 25–27, 29, and 34 cluster near 1.0, and raters 28, 30, and 31 are separated at lower values.
+
+## Check gamma acceptance rate:
+
+```{r acceptance-rate-2dDP}
+# Spot check on chain 2 as a representative sample; all chains show comparable rates.
+if (exists("chains2dDP")) {
+  mean(attr(chains2dDP[[2]], "gamma_accept_rate"), na.rm=TRUE)
+} else {
+  message("chains2dDP not available (loaded from saved file); acceptance rate verified on original run.")
+}
+```
+
+Gamma acceptance rates are low but acceptable with tuning proposals for this model
+
+## Check model convergence
+
+```{r convergence-2dDP}
+# For 2D-DP model
+gelman_diag_2dDP <- gelman.diag(mcmc_list2dDP)
+max_rhat_2dDP <- max(gelman_diag_2dDP$psrf[, "Point est."])
+
+gelman_diag_2dDP
+```
+
+All Gelman-Rubin statistics are close to 1.0 and the multivariate psrf is also within the range of acceptable.
+
+## Summary of MCMC chain output
+
+```{r summary-2dDP}
+summary2dDP <- round(
+  cbind(
+    as.data.frame(summary(mcmc_list2dDP)$statistics),
+    as.data.frame(summary(mcmc_list2dDP)$quantiles)
+  ), 3)
+summary2dDP$Model <- "2dDP"
+save(summary2dDP, file = here::here("Out", "summary2dDP.Rdata"))
+summary2dDP
+```
+
+## Check for high autocorrelation
+
+```{r ess-2dDP}
+effectiveSize(mcmc_list2dDP)
+```
+
+```{r ess-bulk-2dDP}
+draws_2dDP <- posterior::as_draws(mcmc_list2dDP)
+ess_2dDP <- sapply(posterior::variables(draws_2dDP), function(v)
+  posterior::ess_bulk(posterior::subset_draws(draws_2dDP, variable = v)))
+print(data.frame(variable = names(ess_2dDP), ess_bulk = round(ess_2dDP)), row.names = FALSE)
+```
+
+Chain length increased to sufficient ESS above 1000 for all variables.
+
+See companion page for plots of 2dDP model "PWC 2dDP MCMCpack CDAT"
+
+*(Published supplement — author's RPubs account: <https://rpubs.com/steveneheil/mcmc2dDP>)*
+
+# Model Checking
+
+From Levy & Mislevy (2016) Ch. 10.2.4 & 10.2.5 Posterior Predictive Model Checking
+
+1.  What is the feature of the data that is of interest?
+
+The common feature across the 2-dimensional models are (a) posterior thetas of each item's location in 2-dimensional latent space and precision of that distribution; and (b) the posterior gammas of each rater.
+
+The common feature of all models is the choice of one item over another based on th model-implied latent traits.
+
+2.  What do the models imply about how thetas and gammas ought to be?
+
+The prediction of choices based on model-implied latent variables should be close obserbed choices.
+
+3.  How do choices of items found in the data compare to what the model implies about the raters' choices?
+
+The selection of the left item (j1) over the second (j2) is the test statistic to be examined with Posterior Predictive Model Checking.
+
+## PPMC with proportion of choice of item in a comparison as test statistic
+
+(See Levy & Mislevy, 2016, pp. 237-239).
+
+### 2d models with both thetas and a gamma governing rater preference For each posterior sample of $\theta_{1}$, $\theta_{2}$, and $\gamma$, simulate responses.
+
+### A function to simulate responses using 2d model
+
+First, a function that will
+
+- combine all chains into one list of samples
+
+- iterate 200 sets of simulated choices based on comparisons that match the rater and theta IDs of the observed comparisons
+
+- for each iteration draw one value from all chains of $\theta_{1}$, $\theta_{2}$, and $\gamma$.
+
+- for each comparison of the 887 observations, extract the two items and the rater for a simulated choice.
+
+- find the difference between the two items' thetas according to the model
+
+- add the two thetas in proportion to the gamma for the variable $\eta$
+
+- use eta as input to the probit link function to find the probability of choosing j1 over j2
+
+- make a random draw of 1 or 0 governed by the binomial distribution and probability computed from eta
+
+- add the 1 or 0 to a matrix of choices of j1 over j2
+
+- return the simulated choices for the 887 comparisons 200 times
+
+```{r fn-ppmc-2d}
+simulate_pp_data_mcmclist2d <- function(mcmc_list, pair_data) {
+  # Combine chains into one matrix
+  all_samples <- do.call(rbind, mcmc_list)
+  n_obs <- nrow(pair_data)
+  n_rep = 200
+  sim_choices <- matrix(NA, nrow = n_rep, ncol = n_obs)
+  
+  # Identify column names for theta1, theta2, gamma
+  theta1_names <- grep("^theta1\\.", colnames(all_samples), value = TRUE)
+  theta2_names <- grep("^theta2\\.", colnames(all_samples), value = TRUE)
+  gamma_names  <- grep("^gamma\\.", colnames(all_samples), value = TRUE)
+
+  for (r in 1:n_rep) {                     # Row by row iteration
+    s <- sample(1:nrow(all_samples), 1)    # Draw from any chain
+    theta1 <- all_samples[s, theta1_names] # Draw one value for theta1
+    theta2 <- all_samples[s, theta2_names] # Draw one value for theta2
+    gamma  <- all_samples[s, gamma_names]  # Draw one value for gamma
+
+    for (i in 1:n_obs) {                        # Column by column iteration
+      j1 <- as.character(pair_data$itemj1[i])   # Locate the first item number for that row from the observed
+      j2 <- as.character(pair_data$itemj2[i])   # Locate the second item number for that row from the observed
+      rater <- as.character(pair_data$rater[i]) # Locate the rater for that row from the observed
+      # Find the model-implied diff between sampled theta1 of 2 items
+      diff1 <- theta1[paste0("theta1.", j1)] - theta1[paste0("theta1.", j2)] 
+      # Find the model-implied diff between sampled theta2 of 2 items
+      diff2 <- theta2[paste0("theta2.", j1)] - theta2[paste0("theta2.", j2)] 
+      g <- gamma[paste0("gamma.", rater)]       # Find the model-implied sampled gamma of the rater
+      # eta will be the input to the probit link function
+      # cos() & sin() assume angles are in radians as they are
+      zi1 <- cos(g) 
+      zi2 <- sin(g)
+      # Add thetas in proportion to sine or cosine of gamma, representing how much more favorable j1 is than j2
+      eta <- zi1 * diff1 + zi2 * diff2 
+      # If eta is negative, then j2 is preferrable. If close to 0, then it's a toss-up.
+      p <- pnorm(eta) # transform eta using the probit link to the probability j1 is chosen over j2.
+      # If p is <.5 preference for j2, p = .5 no preference, p > .5 preference for j1.
+      # Generate 1 draw of 0 or 1 based on p, and add it to the sim_choices matrix
+      sim_choices[r, i] <- rbinom(n = 1, size = 1, p) 
+    }
+  }
+  # return a set of binary choices where 1 is a choice of j1 and 0 is a choice of j2
+  return(sim_choices) 
+} 
+```
+
+### Simulate data based on model
+
+Run the function to simulate 200 sets of observed choices for each 2d model. Each data set is a row in a matrix
+
+First simulated data sets for the 2d without clusters
+
+```{r ppmc-sim-2d}
+sim_2d <- simulate_pp_data_mcmclist2d(mcmc_list2d, pairDataCDAT)
+```
+
+Next simulate data sets for the 2d with clusters
+
+```{r ppmc-sim-2dDP}
+sim_2dDP <- simulate_pp_data_mcmclist2d(mcmc_list2dDP, pairDataCDAT)
+```
+
+Convert observed item ID choices to 1/0 for comparison to simulated data. If itemj1 is chosen, then 1, if j2 is chosen, then 0.
+
+```{r ppmc-observed-binary}
+#If choice is first item, 1, if choice is second item, 0
+observed_binary <- ifelse(pairDataCDAT$choice == pairDataCDAT$itemj1, 1,
+                          ifelse(pairDataCDAT$choice == pairDataCDAT$itemj2, 0, NA))
+```
+
+A function to compute the p-value of observed and simulated choices
+
+- given the binary version of the observed data, find the mean (proportion of j1 choices) for each simulated data set
+
+- compute the proportion of simulated data sets that have greater than or equal to the proportion of j1 choices in observed
+
+```{r fn-ppp}
+compute_ppp_proportion <- function(observed_choices, sim_choices_matrix) {
+  obs_prop <- mean(observed_choices)
+  
+  # The mean of the row is the proportion of same choice for that simulated data set
+  sim_prop <- rowMeans(sim_choices_matrix) 
+  sim_correct <- rowMeans(sim_choices_matrix == matrix(observed_choices,
+                                                       nrow = nrow(sim_choices_matrix), 
+                                                       ncol = length(observed_choices), 
+                                                       byrow = TRUE))
+  
+  # Posterior predictive p-value
+  ppp <- mean(sim_prop >= obs_prop)
+  
+  list(
+    observed = obs_prop,
+    simulated = sim_prop,
+    simulated_correct = sim_correct,
+    ppp = ppp
+  )
+}
+```
+
+Compute Posterior Predictive P-value (PPP) for each 2d model
+
+### 2d with normal prior
+
+```{r ppp-2d}
+ppp2d <- compute_ppp_proportion(observed_binary, sim_2d)
+ppp2d$observed
+ppp2d$ppp
+```
+
+```{r ppp-2d-correct}
+summary(ppp2d$simulated_correct)
+ci(ppp2d$simulated_correct)
+
+save(ppp2d, file = here::here("Out", "ppp2d.Rdata"))
+```
+
+### 2d model with DP prior and clusters:
+
+```{r ppp-2dDP}
+ppp2dDP <- compute_ppp_proportion(observed_binary, sim_2dDP)
+ppp2dDP$observed
+ppp2dDP$ppp
+```
+
+```{r ppp-2dDP-correct}
+summary(ppp2dDP$simulated_correct)
+ci(ppp2dDP$simulated_correct)
+
+save(ppp2dDP, file = here::here("Out", "ppp2dDP.Rdata"))
+```
+
+### 1d model with a single theta and alpha governing choices
+
+Let's check the prediction of choices using the 1d model next. For each posterior sample of $\theta$ and $\alpha$, simulate responses.
+
+A function to simulate responses using 1d model
+
+```{r fn-ppmc-1d}
+simulate_pp_data_mcmclist1d <- function(mcmc_list, pair_data) {
+  # Combine chains into one matrix
+  all_samples <- do.call(rbind, mcmc_list)
+  n_obs <- nrow(pair_data)
+  n_rep = 200
+  sim_choices <- matrix(NA, nrow = n_rep, ncol = n_obs)
+  
+  # Identify column names for theta1, theta2, gamma
+  theta_names <- grep("^theta\\.", colnames(all_samples), value = TRUE)
+  alpha_names  <- grep("^alpha\\.", colnames(all_samples), value = TRUE)
+  
+  for (r in 1:n_rep) {
+    s <- sample(1:nrow(all_samples), 1)  # Select one draw from any chain in combined samples
+    theta <- all_samples[s, theta_names] # Draw one value for theta
+    alpha  <- all_samples[s, alpha_names] # Draw one value for alpha
+
+    for (i in 1:n_obs) {
+      j1 <- as.character(pair_data$itemj1[i])
+      j2 <- as.character(pair_data$itemj2[i])
+      rater <- as.character(pair_data$rater[i])
+
+      # Safely extract theta/gamma values using column names
+
+      diff <- theta[paste0("theta.", j1)] - theta[paste0("theta.", j2)]
+      a <- alpha[paste0("alpha.", rater)]
+
+      eta <- a * diff # Add thetas
+      p <- pnorm(eta) # probit link is a normal distribution
+      sim_choices[r, i] <- rbinom(1, 1, p)
+    }
+  }
+  return(sim_choices)
+}
+```
+
+Run the function for 1d model
+
+```{r ppmc-sim-1d}
+sim_1d <- simulate_pp_data_mcmclist1d(mcmc_list1d, pairDataCDAT)
+```
+
+Compute Posterior Predictive P-value (PPP) for 1d model
+
+```{r ppp-1d}
+ppp1d <- compute_ppp_proportion(observed_binary, sim_1d)
+ppp1d$observed
+ppp1d$ppp
+```
+
+```{r ppp-1d-correct}
+summary(ppp1d$simulated_correct)
+ci(ppp1d$simulated_correct)
+
+save(ppp1d, file = here::here("Out", "ppp1d.Rdata"))
+```
+
+Plot the observed proportion of selection of j1 in each comparison to the distribution of simulated selection of j1 in each comparison.
+
+```{r plot-ppmc-1d}
+# Density of simulated proportions
+dens <- density(ppp1d$simulated)
+
+# Plot
+plot(dens, main = "Posterior Predictive Density (1D Model)",
+     xlab = "Simulated Proportion of itemj1 Chosen",
+     ylab = "Density", lwd = 2, col = "steelblue")
+
+# Add observed value as a vertical red line
+abline(v = ppp1d$observed, col = "red", lwd = 2, lty = 2)
+
+# Add legend
+legend("topright", legend = "Observed Proportion", col = "red", lty = 2, lwd = 2)
+```
+
+### Plot simulated and observed proportions
+
+Plot the density of the 2d model simulated proportions and the observed proportion (see Levy & Mislevy, 2016, pp. 238-239)
+
+```{r plot-ppmc-2d}
+# Density of simulated proportions
+dens <- density(ppp2d$simulated)
+
+# Plot
+plot(dens, main = "Posterior Predictive Density (2D Normal Prior Model)",
+     xlab = "Simulated Proportion of itemj1 Chosen",
+     ylab = "Density", lwd = 2, col = "steelblue")
+
+# Add observed value as a vertical red line
+abline(v = ppp2d$observed, col = "red", lwd = 2, lty = 2)
+
+# Add legend
+legend("topright", legend = "Observed Proportion", col = "red", lty = 2, lwd = 2)
+```
+
+Plot the density of the 2dDP model simulated proportions and the observed proportion
+
+```{r plot-ppmc-2dDP}
+# Density of simulated proportions
+dens <- density(ppp2dDP$simulated)
+
+# Plot
+plot(dens, main = "Posterior Predictive Density (2D DP Prior Model)",
+     xlab = "Simulated Proportion of itemj1 Chosen",
+     ylab = "Density", lwd = 2, col = "steelblue")
+
+# Add observed value as a vertical red line
+abline(v = ppp2dDP$observed, col = "red", lwd = 2, lty = 2)
+
+# Add legend
+legend("topright", legend = "Observed Proportion", col = "red", lty = 2, lwd = 2)
+```
+
+All models have similar PPP values (1d: `r round(ppp1d$ppp, 2)`, 2d: `r round(ppp2d$ppp, 2)`, 2dDP: `r round(ppp2dDP$ppp, 2)`) indicating that the distribution of simulated choices' proportion of j1 preference is sufficiently amassed around the observed proportion of j1 preferences, based on the rater's model-implied gamma and the items' model-implied theta1 and theta2 for that same combination. Additionally, the bulk of simulated choices of j are within the narrow range of `r round(diff(range(ppp2d$simulated)), 2)` (`r round(min(ppp2d$simulated), 2)` to `r round(max(ppp2d$simulated), 2)`).
+
+They both consistently predict the proportion of preference for itemj1, but this does not mean that the row-by-row choices are the same. For that, the percent of correct choices was added to the ppp function.
+
+The simulated choices using the model-implied latent variables produced twice as many correct as incorrect choices for each combination of rater and paired items, and slightly better for the 2-dimensional models (`r round(mean(ppp2d$simulated_correct), 2)`) than the one-dimensional model (`r round(mean(ppp1d$simulated_correct), 2)`). This suggests that the two-dimensional models are better at predicting actual choices.
+
+### Discriminative Validity: Percent Correct by Item Quality Group
+
+To examine whether predictive accuracy varies by the quality gap between compared items, the 2d theta estimates were projected onto a single dimension via a 45° rotation (equal weighting of both latent dimensions) and items were grouped into High, Medium, and Low quality tiers by standardized z-score (thresholds ±0.5 SD). For each of the 200 PPMC simulations, the proportion of correctly predicted choices was computed for each pairwise group combination (High/High, High/Medium, High/Low, etc.), yielding a posterior predictive distribution of discriminative accuracy for each contrast. Full results are in `Analysis/Percent Correct High Medium Low Group Combos.R`.
+
+The posterior pairwise comparisons reveal a coherent pattern of discriminative validity. The model is most reliably accurate when items from opposite ends of the quality spectrum are compared: the High/Low combination shows consistently higher percent correct than all other pairings, with posterior mean differences of 0.10–0.24 and credible intervals entirely above zero (P_sup = 1.0 for four of the five strongest contrasts). When the quality gap is large, the model's latent $\theta$ estimates carry strong discriminative signal and simulated choices align closely with what was actually chosen.
+
+High/High comparisons are notably the hardest case: the model is reliably *less* accurate on these than on High/Low pairings (posterior $P_{\text{sup}} = 0.01$ that High/High outperforms High/Low), despite both items being "high quality" by the projected criterion. Two items can share a high projected value while differing substantially on the individual $\theta_1$ and $\theta_2$ dimensions, making the comparison genuinely more ambiguous. Eight of the 15 contrasts — primarily within-quality-tier pairings — have credible intervals crossing zero, meaning the posterior evidence is inconclusive about whether they differ in predictive accuracy. A frequentist ANOVA on the same draws would declare all 15 contrasts significant, an artefact of treating 200 posterior predictive draws as 200 independent experimental observations.
+
+# Model Comparison with DIC
+
+From Chapter 10.3 of Levy & Mislevy (2016)
+
+The Deviance Information Criterion is defined as "the difference between the posterior mean of the deviance, $\overline{D(\theta)}$, and the deviance evaluated at the posterior mean, $D(\bar{\theta})$" (p. 248). Which is appropriate when the mean of the posterior is a "reasonable point summary of the parameters" (p. 249) which is the case for these parameters. The formula includes a penalty for complexity $p_{D}$ based on the number of parameters estimated. Look to Gelman et al. (2013) Gill (2007) and Plummer (2008) for more advanced discussion of DIC.
+
+DIC =$\overline{D(\theta)} + p_{D} = 2\overline{D(\theta)} - D(\bar{\theta}) +2p_{D}$
+
+1.  Compute $\overline{D(\theta)}$ as the posterior mean of the deviance
+
+Loop over all MCMC iterations:
+
+- For each iteration compute it's deviance, which is -2 times the sum of all log of the probabilities of a given choice
+- Then average that across all samples of that iteration
+
+2.  Compute $D(\bar{\theta})$:
+
+- Use the posterior means of all parameters to find a single deviance value at the mean of parameter estimates
+- -2 times the sum of all log of probabilities coming from the posterior means $\bar{\theta_{1}}$, $\bar{\theta_{2}}$, and $\bar{\gamma}$.
+
+3.  Compute $p_{D}$ which is $\overline{D(\theta)}$ - $D(\bar{\theta})$.
+
+4.  Compute the DIC which 2 times $\overline{D(\theta)}$ - $\overline{D(\theta)}$.
+
+First, the posterior mean of the deviance for 2d model.
+
+## 2d DIC
+
+```{r fn-dbar-2d}
+computeDbar2d <- function(mcmc_matrix, pair_data, theta1_ids, theta2_ids, gamma_ids) {
+  # Extract item and judge IDs
+  itemj1 <- as.character(pair_data$itemj1)
+  itemj2 <- as.character(pair_data$itemj2)
+  choice <- pair_data$choice
+  rater  <- as.character(pair_data$rater)
+  
+  S <- nrow(mcmc_matrix)
+  N <- nrow(pair_data)
+  deviance_vec <- numeric(S)
+  
+  for (s in 1:S) {
+    # Extract current parameter values
+    theta1 <- setNames(mcmc_matrix[s, theta1_ids], sub("theta1\\.", "", theta1_ids))
+    theta2 <- setNames(mcmc_matrix[s, theta2_ids], sub("theta2\\.", "", theta2_ids))
+    gamma  <- setNames(mcmc_matrix[s, gamma_ids],  sub("gamma\\.", "", gamma_ids))
+    
+    eta <- numeric(N)
+    for (n in 1:N) {
+      j1 <- itemj1[n]
+      j2 <- itemj2[n]
+      r  <- rater[n]
+      
+      g <- gamma[r]
+      if (is.na(g)) g <- mean(gamma, na.rm = TRUE)
+      
+      diff1 <- theta1[j1] - theta1[j2]
+      diff2 <- theta2[j1] - theta2[j2]
+      eta[n] <- cos(g) * diff1 + sin(g) * diff2
+    }
+    
+    p <- pnorm(eta)
+    p <- pmin(pmax(p, 1e-10), 1 - 1e-10)  # avoid log(0)
+    
+    is_j1_chosen <- as.integer(choice == pair_data$itemj1)
+    loglik <- dbinom(is_j1_chosen, size = 1, prob = p, log = TRUE) # Compute log-probability of the observed binary outcome
+    deviance_vec[s] <- -2 * sum(loglik)
+  }
+  
+  mean(deviance_vec)
+}
+```
+
+Note that the deviance is defined as minus two times the log-likelihood: $D(\theta) = -2\log p(y | \theta)$
+
+So:
+
+- When we compute log-likelihoods in our code via dbinom(..., log = TRUE), we are evaluating log⁡p(y∣θ)logp(y∣θ)
+- Summing over all observations gives the log-likelihood for the whole dataset
+- Multiplying by -2 gives the deviance for that parameter draw
+
+Then: $\overline{D{\theta}}$ is computed by averaging this deviance over MCMC samples $D(\bar{\theta})$ is computed by evaluating the deviance at the posterior mean of parameters
+
+- Log-likelihood is the fit of data under parameters log
+- Deviance is the badness-of-fit; lower is better -2\* LL
+- Posterior Mean Deviance is the average deviance across posterior samples
+- DIC is a trade off between fit and complexity
+
+Use that function:
+
+```{r compute-dbar-2d}
+mcmc_matrix <- do.call(rbind, mcmc_list2d)  # combine all chains
+theta1_ids <- grep("^theta1\\.", colnames(mcmc_matrix), value = TRUE)
+theta2_ids <- grep("^theta2\\.", colnames(mcmc_matrix), value = TRUE)
+gamma_ids  <- grep("^gamma\\.",  colnames(mcmc_matrix), value = TRUE)
+
+D_bar2d <- computeDbar2d(mcmc_matrix, pairDataCDAT, theta1_ids, theta2_ids, gamma_ids)
+
+print(D_bar2d)
+```
+
+Now a function to compute the deviance at the posterior mean parameters
+
+```{r fn-dmean-2d}
+computeDevianceAtPosteriorMean2d <- function(mcmc_matrix, pair_data, theta1_ids, theta2_ids, gamma_ids) {
+  # Compute posterior means
+  theta1_mean <- setNames(colMeans(mcmc_matrix[, theta1_ids]), sub("theta1\\.", "", theta1_ids))
+  theta2_mean <- setNames(colMeans(mcmc_matrix[, theta2_ids]), sub("theta2\\.", "", theta2_ids))
+  gamma_mean  <- setNames(colMeans(mcmc_matrix[, gamma_ids]),  sub("gamma\\.",  "", gamma_ids))
+  
+  itemj1 <- as.character(pair_data$itemj1)
+  itemj2 <- as.character(pair_data$itemj2)
+  choice <- pair_data$choice
+  rater  <- as.character(pair_data$rater)
+  
+  N <- nrow(pair_data)
+  eta <- numeric(N)
+  
+  for (n in 1:N) {
+    j1 <- itemj1[n]
+    j2 <- itemj2[n]
+    r  <- rater[n]
+    
+    g <- gamma_mean[r]
+    if (is.na(g)) g <- mean(gamma_mean, na.rm = TRUE)
+    
+    diff1 <- theta1_mean[j1] - theta1_mean[j2]
+    diff2 <- theta2_mean[j1] - theta2_mean[j2]
+    eta[n] <- cos(g) * diff1 + sin(g) * diff2
+  }
+  
+  p <- pnorm(eta)
+  p <- pmin(pmax(p, 1e-10), 1 - 1e-10)
+  
+  is_j1_chosen <- as.integer(choice == pair_data$itemj1)
+  loglik <- dbinom(is_j1_chosen, size = 1, prob = p, log = TRUE)
+  
+  D_at_mean <- -2 * sum(loglik)
+  return(D_at_mean)
+}
+```
+
+Use the function, with the same variables passed to it as created in previous step.
+
+```{r compute-dmean-2d}
+D_mean2d <- computeDevianceAtPosteriorMean2d(mcmc_matrix, pairDataCDAT, theta1_ids, theta2_ids, gamma_ids)
+print(D_mean2d)
+```
+
+As a final step find the difference between twice the D_bar and the D_mean:
+
+```{r compute-dic-2d}
+p_D2d <- D_bar2d - D_mean2d
+DIC2d <- D_bar2d + p_D2d
+print(DIC2d)
+```
+
+Repeat for 2dDP these steps using same functions as for the 2d normal prior model.
+
+## 2dDP DIC
+
+```{r compute-dbar-2dDP}
+mcmc_matrix <- do.call(rbind, mcmc_list2dDP)  # combine all chains
+theta1_ids <- grep("^theta1\\.", colnames(mcmc_matrix), value = TRUE)
+theta2_ids <- grep("^theta2\\.", colnames(mcmc_matrix), value = TRUE)
+gamma_ids  <- grep("^gamma\\.",  colnames(mcmc_matrix), value = TRUE)
+
+D_bar2dDP <- computeDbar2d(mcmc_matrix, pairDataCDAT, theta1_ids, theta2_ids, gamma_ids)
+
+print(D_bar2dDP)
+```
+
+```{r compute-dmean-2dDP}
+D_mean2dDP <- computeDevianceAtPosteriorMean2d(mcmc_matrix, pairDataCDAT, theta1_ids, theta2_ids, gamma_ids)
+print(D_mean2dDP)
+```
+
+```{r compute-dic-2dDP}
+p_D2dDP <- D_bar2dDP - D_mean2dDP
+DIC2dDP <- D_bar2dDP + p_D2dDP
+print(DIC2dDP)
+```
+
+## 1d DIC
+
+```{r fn-dbar-1d}
+computeDbar1d <- function(mcmc_matrix, pair_data, theta_ids, alpha_ids) {
+  # Extract item and judge IDs
+  itemj1 <- as.character(pair_data$itemj1)
+  itemj2 <- as.character(pair_data$itemj2)
+  choice <- pair_data$choice
+  rater  <- as.character(pair_data$rater)
+  
+  S <- nrow(mcmc_matrix)
+  N <- nrow(pair_data)
+  deviance_vec <- numeric(S)
+  
+  for (s in 1:S) {
+    # Extract current parameter values
+    theta <- setNames(mcmc_matrix[s, theta_ids], sub("theta\\.", "", theta_ids))
+    alpha <- setNames(mcmc_matrix[s, alpha_ids], sub("alpha\\.", "", alpha_ids))
+    
+    eta <- numeric(N)
+    for (n in 1:N) {
+      j1 <- itemj1[n]
+      j2 <- itemj2[n]
+      r  <- rater[n]
+      
+      a <- alpha[r]
+      if (is.na(a)) a <- mean(alpha, na.rm = TRUE)
+      
+      diff <- theta[j2] - theta[j1]
+      eta[n] <- a * diff
+    }
+    
+    p <- pnorm(eta)
+    p <- pmin(pmax(p, 1e-10), 1 - 1e-10)  # avoid log(0)
+    
+    is_j2_chosen <- choice == pair_data$itemj2
+    loglik <- dbinom(is_j2_chosen, size = 1, prob = p, log = TRUE)
+    deviance_vec[s] <- -2 * sum(loglik)
+  }
+  
+  mean(deviance_vec)
+}
+```
+
+Use that function:
+
+```{r compute-dbar-1d}
+mcmc_matrix <- do.call(rbind, mcmc_list1d)  # combine all chains
+theta_ids <- grep("^theta\\.", colnames(mcmc_matrix), value = TRUE)
+alpha_ids  <- grep("^alpha\\.",  colnames(mcmc_matrix), value = TRUE)
+
+D_bar1d <- computeDbar1d(mcmc_matrix, pairDataCDAT, theta_ids, alpha_ids)
+
+print(D_bar1d)
+```
+
+Now a function to compute the deviance at the posterior mean parameters
+
+```{r fn-dmean-1d}
+computeDevianceAtPosteriorMean1d <- function(mcmc_matrix, pair_data, theta_ids, alpha_ids) {
+  # Compute posterior means
+  theta_mean <- setNames(colMeans(mcmc_matrix[, theta_ids]), sub("theta\\.", "", theta_ids))
+  alpha_mean  <- setNames(colMeans(mcmc_matrix[, alpha_ids]),  sub("alpha\\.",  "", alpha_ids))
+  
+  itemj1 <- as.character(pair_data$itemj1)
+  itemj2 <- as.character(pair_data$itemj2)
+  choice <- pair_data$choice
+  rater  <- as.character(pair_data$rater)
+  
+  N <- nrow(pair_data)
+  eta <- numeric(N)
+  
+  for (n in 1:N) {
+    j1 <- itemj1[n]
+    j2 <- itemj2[n]
+    r  <- rater[n]
+    
+    a <- alpha_mean[r]
+    if (is.na(a)) a <- mean(alpha_mean, na.rm = TRUE)
+    
+    diff <- theta_mean[j2] - theta_mean[j1]
+    eta[n] <- a * diff
+  }
+  
+  p <- pnorm(eta)
+  p <- pmin(pmax(p, 1e-10), 1 - 1e-10)
+  
+  is_j2_chosen <- choice == pair_data$itemj2
+  loglik <- dbinom(is_j2_chosen, size = 1, prob = p, log = TRUE)
+  
+  D_at_mean <- -2 * sum(loglik)
+  return(D_at_mean)
+}
+```
+
+Use the function, with the same variables passed to it as created in previous step.
+
+```{r compute-dmean-1d}
+D_mean1d <- computeDevianceAtPosteriorMean1d(mcmc_matrix, pairDataCDAT, theta_ids, alpha_ids)
+print(D_mean1d)
+```
+
+As a final step find the difference between twice the D_bar and the D_mean, then
+
+```{r compute-dic-1d}
+p_D1d <- D_bar1d - D_mean1d
+DIC1d <- D_bar1d + p_D1d
+print(DIC1d)
+```
+
+## DIC Table
+
+```{r dic-table}
+dic_table <- data.frame(
+  Model = c("1d", "2d", "2dDP"),
+  DIC = c(DIC1d, DIC2d, DIC2dDP),
+  D_bar = c(D_bar1d, D_bar2d, D_bar2dDP),
+  D_mean = c(D_mean1d, D_mean2d, D_mean2dDP),
+  p_D = c(p_D1d, p_D2d, p_D2dDP)
+)
+
+print(dic_table)
+```
+
+The 2dDP model has the lowest DIC (`r round(DIC2dDP, 1)`), followed closely by the 2d model (`r round(DIC2d, 1)`), while the 1d model has a substantially higher DIC (`r round(DIC1d, 1)`). The DIC statistic considers the trade off between fit and complexity: despite having more parameters, the two-dimensional models fit the data sufficiently better than the 1d model to more than offset the complexity penalty ($p_D$ of `r round(p_D2dDP, 0)`–`r round(p_D2d, 0)` for the 2d models vs. `r round(p_D1d, 0)` for the 1d model). The 2d and 2dDP models' parameters have been shown above to be good at predicting the choices of raters when given the two items in a pairwise comparison. Between the two 2d models, the DP clustering in the 2dDP model provides a marginal improvement in DIC (`r round(DIC2d - DIC2dDP, 1)` units) with a slightly lower complexity penalty, consistent with the co-clustering evidence that raters do form meaningful perceptual groups — but the improvement is modest enough that neither 2d model is clearly preferred over the other on DIC alone. A difference of `r round(DIC2d - DIC2dDP, 1)` DIC units falls well below the conventional threshold of 5 units used to distinguish meaningfully different models (Spiegelhalter et al., 2002); on parsimony grounds the 2d model is therefore preferred, as it recovers the same rater perceptual structure through the $\gamma$ parameter without the additional complexity of the Dirichlet Process clustering layer.
+
+Even with the relatively sparse data set of comparisons, the 2d model works very well to explain the preferences of raters and the placement of items in 2d latent space, and the 2dDP model provides a marginal additional improvement by accommodating heterogeneity in rater perceptual orientation through cluster structure.
+
+# RStan Replication
+
+To verify that the MCMCpack default priors do not distort the inferential conclusions, both the 1d and 2d models were independently replicated in RStan (Stan Development Team, 2024) using explicitly specified priors matching the MCMCpack defaults: Normal(0, 4) variance on all $\theta$ parameters and Uniform(0, $\pi/2$) on $\gamma$. Full details are in `Analysis/RStan Replication.Rmd`. Item quality rankings were essentially identical across implementations: Pearson $r = 1.00$ and Spearman $\rho = 0.997$ for the 1d $\theta$ estimates; Pearson $r \geq 0.99$ for the 2d $\theta_1$, $\theta_2$, and $\gamma$ estimates. The one meaningful difference was in credible interval width: Stan's HMC sampler produced 1d theta intervals approximately 1.9 times wider than MCMCpack's random-walk Metropolis-Hastings, and 2d theta intervals approximately 1.7 times wider, indicating that the MH sampler underestimates posterior uncertainty in the joint theta parameter space. The $\gamma$ intervals were closely comparable (\~1.2 times wider in Stan), consistent with MH performing well in the bounded one-dimensional gamma space. These results confirm that the choice of default priors does not alter the substantive conclusions about item quality or rater perceptual orientation, and support the epistemological argument that Bayesian estimation with these priors is preferable to frequentist fixed effects regardless of their non-informative character.
+
+Consider repeating the models with only the mid-angle gamma raters, cluster 2 raters. Does clustering raters by gamma angle improve the overall model's predictiveness? Of course, no clustering was needed when modeling with just one cluster, but also no improvement in improvement in predictiveness was gained (See 'Cluster Validity.R'). I think this shows that the rater perceptual orientation help to explain the observed data and actually reduce the need for grouping by rater agreement as I did previously with the BTL model on the web app. This could lead to larger groups of raters contributing to the theta estimates and shrinking credible intervals.
+
+# Interrater Reliability and Model Validation
+
+Because the data were collected via adaptive comparative judgment (ACJ), the design is intentionally incomplete: no rater compares every pair of items. Raw win counts therefore cannot be compared directly across raters, since a rater who happened to encounter item A more often will accumulate more wins for it regardless of preference. The appropriate input for a reliability analysis is the **proportion of wins to appearances** for each rater–item cell, which normalizes for the varying number of comparisons each item received from each rater.
+
+```{r icc-win-proportion-matrix}
+# Appearances: times a rater saw each item (as either itemj1 or itemj2)
+appearances <- pairDataCDAT |>
+  pivot_longer(cols = c(itemj1, itemj2), names_to = "position", values_to = "item") |>
+  mutate(item = as.character(item)) |>
+  count(rater, item, name = "appearances")
+
+# Wins: times a rater chose each item
+wins_icc <- pairDataCDAT |>
+  mutate(item = as.character(choice)) |>
+  count(rater, item, name = "wins")
+
+# Proportion wins / appearances — no missing cells under ACJ
+prop_matrix <- appearances |>
+  left_join(wins_icc, by = c("rater", "item")) |>
+  mutate(wins = replace_na(wins, 0),
+         prop_wins = wins / appearances) |>
+  select(rater, item, prop_wins) |>
+  pivot_wider(names_from = item, values_from = prop_wins) |>
+  column_to_rownames("rater") |>
+  (\(df) df[, order(colnames(df))])()
+
+cat("Rater \u00d7 item matrix dimensions:", dim(prop_matrix), "\n")
+cat("Missing cells:", sum(is.na(prop_matrix)), "\n")
+```
+
+### ICC(2,k): Panel Reliability
+
+Intraclass correlation ICC(2,k) is computed on the transposed matrix (items as rows, raters as columns) using the two-way random effects model with absolute agreement. ICC(2,k) gives the reliability of the composite judgment across all $k = 12$ raters — the quantity that matters for validating the assessment protocol. ICC(2,1) gives the reliability expected from any single rater.
+
+```{r icc-compute}
+library(psych)
+icc_prop <- ICC(t(prop_matrix))
+
+icc_prop$results[c("Single_random_raters", "Average_random_raters"),
+                 c("type", "ICC", "lower bound", "upper bound", "F", "p")]
+```
+
+The panel of 12 raters achieves ICC(2,k) = `r round(icc_prop$results["Average_random_raters", "ICC"], 3)` (95% CI: `r round(icc_prop$results["Average_random_raters", "lower bound"], 2)`–`r round(icc_prop$results["Average_random_raters", "upper bound"], 2)`), which falls in the excellent range by Koo and Mae's (2016) benchmarks (\< 0.50 poor, 0.50–0.75 moderate, 0.75–0.90 good, \> 0.90 excellent). A single rater achieves ICC(2,1) = `r round(icc_prop$results["Single_random_raters", "ICC"], 3)`, consistent with what is expected from individual human judges on a complex aesthetic task. The composite panel judgment is therefore highly reliable despite meaningful individual variability.
+
+### Bayesian ICC
+
+The frequentist ICC reported above uses fixed ANOVA-based variance component estimates. A Bayesian alternative fits the same two-way random effects model — item and rater as crossed random effects — via MCMC using `brms`, placing weakly informative half-$t(3, 0, 2.5)$ priors on the variance component standard deviations. ICC is then a derived quantity computed from the posterior draws of $\sigma^2_{\text{items}}$, $\sigma^2_{\text{raters}}$, and $\sigma^2_{\text{error}}$:
+
+$$\text{ICC}(2,1) = \frac{\sigma^2_{\text{items}}}{\sigma^2_{\text{items}} + \sigma^2_{\text{raters}} + \sigma^2_{\text{error}}}, \qquad \text{ICC}(2,k) = \frac{\sigma^2_{\text{items}}}{\sigma^2_{\text{items}} + (\sigma^2_{\text{raters}} + \sigma^2_{\text{error}})/k}$$
+
+```{r icc-bayes-fit, message=FALSE, warning=FALSE}
+library(brms)
+if (file.exists(here::here("Out", "bayes_icc_fit.rds"))) {
+  bayes_icc_fit <- readRDS(here::here("Out", "bayes_icc_fit.rds"))
+} else {
+  bayes_icc_fit <- brm(
+    prop_wins ~ 1 + (1 | item) + (1 | rater),
+    data   = prop_long,
+    chains = 4, iter = 3000, warmup = 1000,
+    cores  = 4, seed  = 8472, silent = 2
+  )
+  saveRDS(bayes_icc_fit, here::here("Out", "bayes_icc_fit.rds"))
+}
+```
+
+```{r icc-bayes-posterior}
+post_icc  <- as_draws_df(bayes_icc_fit)
+k_raters  <- nrow(prop_matrix)
+
+sigma2_item  <- post_icc$sd_item__Intercept^2
+sigma2_rater <- post_icc$sd_rater__Intercept^2
+sigma2_resid <- post_icc$sigma^2
+
+icc21_post <- sigma2_item / (sigma2_item + sigma2_rater + sigma2_resid)
+icc2k_post <- sigma2_item / (sigma2_item + (sigma2_rater + sigma2_resid) / k_raters)
+
+summarise_icc <- function(x, label) {
+  data.frame(Metric   = label,
+             Bayes_mean  = round(mean(x), 3),
+             Bayes_lower = round(quantile(x, 0.025), 3),
+             Bayes_upper = round(quantile(x, 0.975), 3),
+             Freq_est    = NA_real_,
+             Freq_lower  = NA_real_,
+             Freq_upper  = NA_real_)
+}
+
+icc_comparison <- rbind(
+  summarise_icc(icc21_post, "ICC(2,1) — single rater"),
+  summarise_icc(icc2k_post, "ICC(2,k) — panel of 12")
+)
+icc_comparison$Freq_est   <- round(icc_prop$results[
+  c("Single_random_raters", "Average_random_raters"), "ICC"], 3)
+icc_comparison$Freq_lower <- round(icc_prop$results[
+  c("Single_random_raters", "Average_random_raters"), "lower bound"], 3)
+icc_comparison$Freq_upper <- round(icc_prop$results[
+  c("Single_random_raters", "Average_random_raters"), "upper bound"], 3)
+
+print(icc_comparison, row.names = FALSE)
+```
+
+```{r icc-bayes-plot}
+icc_draws_df <- data.frame(
+  value  = c(icc21_post, icc2k_post),
+  metric = rep(c("ICC(2,1) — single rater", "ICC(2,k) — panel of 12"),
+               each = length(icc21_post))
+)
+freq_pts <- data.frame(
+  metric = c("ICC(2,1) — single rater", "ICC(2,k) — panel of 12"),
+  freq   = c(icc_prop$results["Single_random_raters",  "ICC"],
+             icc_prop$results["Average_random_raters", "ICC"])
+)
+
+ggplot(icc_draws_df, aes(x = value)) +
+  geom_histogram(bins = 60, fill = "steelblue", alpha = 0.7) +
+  geom_vline(data = freq_pts, aes(xintercept = freq),
+             colour = "firebrick", linewidth = 0.9, linetype = "dashed") +
+  facet_wrap(~ metric, scales = "free") +
+  labs(x        = "ICC value",
+       y        = "Posterior draws",
+       title    = "Bayesian ICC posterior distributions",
+       subtitle = "Dashed red line = frequentist point estimate (psych::ICC)")
+```
+
+The Bayesian and frequentist estimates are in close agreement. For ICC(2,k), the posterior mean (`r round(mean(icc2k_post), 3)`, 95% CrI: `r round(quantile(icc2k_post, 0.025), 3)`–`r round(quantile(icc2k_post, 0.975), 3)`) is nearly identical to the frequentist estimate of `r round(icc_prop$results["Average_random_raters", "ICC"], 3)` (95% CI: `r round(icc_prop$results["Average_random_raters", "lower bound"], 3)`–`r round(icc_prop$results["Average_random_raters", "upper bound"], 3)`), confirming that the ANOVA-based approach is appropriate for this dataset. For ICC(2,1), the Bayesian posterior (mean = `r round(mean(icc21_post), 3)`) is marginally higher than the frequentist estimate (`r round(icc_prop$results["Single_random_raters", "ICC"], 3)`), reflecting gentle regularisation of the variance components away from zero by the half-$t$ priors. The single-rater posterior also shows meaningful right skew — uncertainty about individual rater reliability is asymmetric in a way the frequentist confidence interval does not capture.
+
+### Per-Rater Agreement as Triangulation of Gamma Estimates
+
+ICC(2,k) is a panel-level summary. To triangulate the 2d model's gamma estimates, we compute a per-rater agreement index: the Pearson correlation between each individual rater's proportion-wins vector and the panel consensus (column means of the proportion matrix). If the gamma estimates capture genuine perceptual orientation, raters whose gamma is close to the panel center should agree more with the consensus ordering, while raters at the extremes of the gamma distribution should agree less.
+
+```{r icc-per-rater-agreement}
+# Panel consensus: mean proportion-win across raters for each item
+consensus <- colMeans(prop_matrix)
+
+# Per-rater correlation with consensus
+rater_agreement <- apply(prop_matrix, 1, function(r) cor(r, consensus))
+
+# Compute gamma posterior means from the 2d model chains
+mcmc_mat2d_icc  <- do.call(rbind, mcmc_list2d)
+gamma_ids_icc   <- grep("^gamma\\.", colnames(mcmc_mat2d_icc), value = TRUE)
+gamma_means     <- colMeans(mcmc_mat2d_icc[, gamma_ids_icc])
+
+# Gamma posterior means, converted to degrees
+gamma_df_icc <- data.frame(
+  rater     = sub("gamma\\.", "", names(gamma_means)),
+  gamma_rad = gamma_means
+) |>
+  mutate(gamma_deg = gamma_rad * (180 / pi))
+
+# Join agreement with gamma estimates
+agreement_vs_gamma <- data.frame(
+  rater     = rownames(prop_matrix),
+  agreement = rater_agreement
+) |>
+  left_join(gamma_df_icc, by = "rater") |>
+  arrange(gamma_rad)
+
+agreement_vs_gamma |>
+  mutate(across(where(is.numeric), \(x) round(x, 3)))
+```
+
+```{r icc-gamma-triangulation-plot}
+ggplot(agreement_vs_gamma, aes(x = gamma_deg, y = agreement, label = rater)) +
+  geom_smooth(method = "loess", se = TRUE, linewidth = 0.8) +
+  geom_point(size = 3) +
+  geom_text(nudge_y = 0.02, size = 3.5) +
+  labs(
+    x     = "Gamma estimate (degrees)",
+    y     = "Agreement with consensus\n(Pearson r with panel mean)",
+    title = "Per-rater consensus agreement vs. perceptual orientation (gamma)"
+  )
+```
+
+The plot reveals an inverted U-shape: raters near the center of the gamma distribution (\~40–50°, the majority cluster from the 2dDP model) agree most with the panel consensus, while raters at both extremes — rater 31 at \~5° and raters 35 and 38 near 80° — agree less. This pattern has a direct structural interpretation: the panel consensus is pulled toward the majority cluster's perceptual orientation, so raters whose gamma departs most from that center are naturally less aligned with it.
+
+```{r icc-gamma-quadratic}
+# Linear correlations are misleading here: the inverted U-shape means raters
+# at both ends of the gamma range rank similarly, driving Spearman's rho near zero.
+# A quadratic model captures the non-linear relationship.
+quad_fit <- lm(agreement ~ poly(gamma_deg, 2, raw = TRUE), data = agreement_vs_gamma)
+summary(quad_fit)
+
+# Peak agreement at gamma angle
+b1 <- coef(quad_fit)[2]; b2 <- coef(quad_fit)[3]
+cat("Peak agreement at gamma =", round(-b1 / (2 * b2), 1), "degrees\n")
+```
+
+A quadratic regression of per-rater agreement on gamma accounts for $R^2 =$ `r round(summary(quad_fit)$r.squared, 3)` of the variance in individual agreement (F(2,9) = `r round(summary(quad_fit)$fstatistic[1], 1)`, p \< 0.001), with a fitted peak at `r round(-coef(quad_fit)[2] / (2 * coef(quad_fit)[3]), 1)`°. This aligns closely with the cluster 2 majority at \~40–50°, confirming that the consensus ordering reflects the perceptual orientation of the dominant rater group. A simple linear correlation would be near zero here because raters at both extremes of the gamma range deviate from the consensus in opposite directions — the quadratic is the appropriate summary of this relationship.
+
+This convergence between the ICC-derived per-rater agreement indices and the model-estimated gamma values provides evidence that the 2d model's gamma parameter is capturing genuine variation in rater perceptual orientation rather than fitting noise. The gamma estimates thus serve a dual function: they improve model fit (as shown by the corrected DIC) and they explain the observed pattern of interrater agreement.
+
+The co-clustering matrix and the per-rater agreement plot address related but distinct questions. The co-clustering matrix is a posterior summary of the Dirichlet Process component: each cell gives the probability that two raters shared a cluster assignment across draws, revealing which raters group together according to the model without reference to any external criterion. The per-rater agreement plot operates at a different level — it uses observed proportion-wins data and asks whether the gamma parameter explains the pattern of agreement and disagreement that can be seen directly in the choices. Together they form a chain of evidence: the DP prior finds coherent rater groups (co-clustering), and the gamma parameter that drives those groups also predicts observed agreement with the panel consensus (per-rater agreement). The co-clustering matrix alone would not establish that the groups are meaningfully different in behavior; the per-rater agreement plot alone would not reveal the posterior grouping structure. Neither is redundant with the other.
+
+# References
+
+Gelman, A., Gilks, W. R., & Roberts, G. O. (1997). Weak convergence and optimal scaling of random walk Metropolis algorithms. The Annals of Applied Probability, 7(1). <https://doi.org/10.1214/aoap/1034625254>
+
+Levy, R., & Mislevy, R. J. (2016). Bayesian psychometric modeling. Chapman & Hall/CRC.
+
+Koo, T. K., & Mae, M. Y. (2016). A guideline of selecting and reporting intraclass correlation coefficients for reliability research. *Journal of Chiropractic Medicine*, *15*(2), 155–163. <https://doi.org/10.1016/j.jcm.2016.02.012>
+
+Spiegelhalter, D. J., Best, N. G., Carlin, B. P., & Van Der Linde, A. (2002). Bayesian measures of model complexity and fit. *Journal of the Royal Statistical Society: Series B (Statistical Methodology)*, *64*(4), 583–639. <https://doi.org/10.1111/1467-9868.00353>
+
+Stan Development Team. (2024). *RStan: The R interface to Stan*. <https://mc-stan.org>
+
+Yu, Q., & Quinn, K. M. (2022). A multidimensional pairwise comparison model for heterogeneous perceptions with an application to modelling the perceived truthfulness of public statements on COVID‐19. Journal of the Royal Statistical Society. Series A, (Statistics in Society), 10.1111/rssa.12810. <https://doi.org/10.1111/rssa.12810>

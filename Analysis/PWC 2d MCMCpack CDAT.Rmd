@@ -1,0 +1,211 @@
+---
+title: "PWC 2-Dimensional Model CDAT"
+author: "Steve Heil"
+date: "`r Sys.Date()`"
+knit: (function(input, ...) { rmarkdown::render(input, output_dir = here::here("Out"), ...) })
+output:
+  html_document:
+    toc: true
+    fig_caption: true
+  pdf_document:
+    toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# 2-Dimensional Paired Comparison Model
+
+*(Published supplement — author's RPubs account: <https://rpubs.com/steveneheil/pwc-MCMC-CDAT>)*
+
+```{r load-packages-2d, warning=FALSE, message=FALSE}
+library(bayesplot)
+library(coda)
+library(ggplot2)
+library(ggrepel)
+library(here)
+library(tidyverse)
+```
+
+## Load Model Objects
+
+```{r load-mcmc-2d}
+load(here::here("Out", "mcmc_list2d.Rdata"))
+load(here::here("Out", "summary2d.Rdata"))
+
+thetas <- grep("^theta",  colnames(mcmc_list2d[[1]]), value = TRUE)
+gammas <- grep("^gamma",  colnames(mcmc_list2d[[1]]), value = TRUE)
+```
+
+## Posterior Summary
+
+```{r summary-2d}
+summary2d
+```
+
+## Diagnostics
+
+#### Trace Plots
+
+`bayesplot::mcmc_trace` uses a fixed x-axis scale, enabling direct visual comparison across parameters of the same type.
+
+```{r trace-theta-2d, fig.width=6, fig.height=20}
+mcmc_trace(mcmc_list2d, pars = thetas, facet_args = list(ncol = 2, scales = "fixed"))
+```
+
+```{r trace-gamma-2d, fig.width=6, fig.height=20}
+mcmc_trace(mcmc_list2d, pars = gammas, facet_args = list(ncol = 2, scales = "fixed"))
+```
+
+#### Density Plots
+
+```{r density-2d, fig.width=6, fig.height=3}
+densplot(mcmc_list2d)
+```
+
+#### Autocorrelation Plots
+
+```{r autocorr-2d, fig.width=6, fig.height=3}
+autocorr.plot(mcmc_list2d, auto.layout = FALSE, lag.max = 20)
+```
+
+## Tidy Summary Table
+
+```{r tidy-summary-2d}
+summary2d <- summary2d |>
+  tibble::rownames_to_column("param") |>
+  mutate(
+    Variable = str_extract(param, "^[^\\.]+"),
+    ID       = str_extract(param, "(?<=\\.)\\d+")
+  ) |>
+  select(-param) |>
+  dplyr::select(Model, Variable, ID, everything())
+
+summary2dWideThetas <- summary2d |>
+  filter(Variable %in% c("theta1", "theta2")) |>
+  dplyr::select(ID, Variable, `50%`, `2.5%`, `97.5%`) |>
+  pivot_wider(names_from = Variable, values_from = c(`50%`, `2.5%`, `97.5%`))
+
+save(summary2dWideThetas, file = here::here("Out", "summary2dWideThetas.Rdata"))
+```
+
+## Posterior Plots
+
+### Item Coordinates
+
+```{r plot-theta-2d}
+ggplot(summary2dWideThetas, aes(x = `50%_theta1`, y = `50%_theta2`, label = ID)) +
+  geom_errorbarh(aes(xmin = `2.5%_theta1`, xmax = `97.5%_theta1`),
+                 height = 0.05, color = "gray60", linewidth = 0.3) +
+  geom_errorbar(aes(ymin = `2.5%_theta2`, ymax = `97.5%_theta2`),
+                width = 0.05, color = "gray60", linewidth = 0.3) +
+  geom_point() +
+  geom_text(vjust = -0.5, size = 3) +
+  labs(
+    title = "2d Posterior Medians and 95% Credible Intervals — Item Coordinates",
+    x     = "Theta 1: Creative Elaboration & Fluency",
+    y     = "Theta 2: Skill with Pictorial Convention"
+  ) +
+  theme_minimal()
+```
+
+```{r plot-theta-density-2d}
+item_ids_2d <- sort(unique(summary2dWideThetas$ID))
+item_colors_2d <- setNames(scales::hue_pal()(length(item_ids_2d)), item_ids_2d)
+
+post_df_2d <- map_dfr(item_ids_2d, \(id) {
+  map_dfr(seq_along(mcmc_list2d), \(ch) {
+    mat <- as.matrix(mcmc_list2d[[ch]])
+    tibble(
+      item   = id,
+      theta1 = mat[, paste0("theta1.", id)],
+      theta2 = mat[, paste0("theta2.", id)]
+    )
+  })
+}) |>
+  mutate(item = factor(item, levels = item_ids_2d))
+
+means_2d <- post_df_2d |>
+  group_by(item) |>
+  summarise(theta1 = mean(theta1), theta2 = mean(theta2))
+
+ggplot(post_df_2d, aes(x = theta1, y = theta2, color = item)) +
+  geom_point(alpha = 0.06, size = 0.6, shape = 16) +
+  geom_point(data = means_2d, shape = 3, size = 3.5, stroke = 1.1) +
+  geom_label_repel(
+    data          = means_2d,
+    aes(label     = item),
+    size          = 2.5,
+    label.size    = 0.2,
+    label.padding = unit(0.12, "lines"),
+    show.legend   = FALSE
+  ) +
+  scale_color_manual(values = item_colors_2d) +
+  labs(
+    title = "2D Item Posterior Samples — All Chains",
+    x     = bquote("Creative Elaboration & Fluency" ~ (theta[1])),
+    y     = bquote("Skill with Pictorial Convention" ~ (theta[2]))
+  ) +
+  theme_minimal(base_size = 12) +
+  coord_fixed() +
+  theme(legend.position = "none")
+```
+
+### Rater Orientation Angles
+
+```{r plot-gamma-2d}
+gammaAngles <- summary2d |>
+  filter(Variable == "gamma") |>
+  dplyr::select(ID, gamma = `50%`) |>
+  mutate(x = cos(gamma), y = sin(gamma))
+
+ggplot(gammaAngles, aes(x = 0, y = 0, xend = x, yend = y)) +
+  geom_segment(arrow = arrow(length = unit(0.15, "cm")),
+               color = "black", linewidth = 0.7) +
+  coord_fixed() +
+  geom_text_repel(aes(x = x, y = y, label = ID),
+                  size = 3, segment.color = NA,
+                  nudge_x = 0.1, nudge_y = 0.1,
+                  max.overlaps = Inf) +
+  labs(
+    title = "2d Posterior Median Rater Orientation Angles (gamma)",
+    x     = "Theta 1: Creative Elaboration & Fluency",
+    y     = "Theta 2: Skill with Pictorial Convention"
+  ) +
+  theme_minimal()
+```
+
+```{r plot-gamma-draws-2d}
+mcmc_mat_gamma <- do.call(rbind, mcmc_list2d)
+
+set.seed(6184)
+draw_idx <- sample(nrow(mcmc_mat_gamma), 20)
+
+gamma_draws_df <- mcmc_mat_gamma[draw_idx, gammas, drop = FALSE] |>
+  as.data.frame() |>
+  mutate(draw = row_number()) |>
+  pivot_longer(-draw, names_to = "rater", values_to = "gamma") |>
+  mutate(
+    rater = sub("^gamma\\.", "", rater),
+    x     = cos(gamma),
+    y     = sin(gamma)
+  )
+
+rater_colors <- setNames(scales::hue_pal()(n_distinct(gamma_draws_df$rater)),
+                         unique(gamma_draws_df$rater))
+
+ggplot(gamma_draws_df,
+       aes(x = 0, y = 0, xend = x, yend = y,
+           color = rater, group = interaction(draw, rater))) +
+  geom_segment(arrow = arrow(length = unit(0.1, "cm")),
+               linewidth = 0.5, alpha = 0.2) +
+  scale_color_manual(values = rater_colors, name = "Rater") +
+  coord_fixed() +
+  labs(
+    title = "2D Posterior Draws of Rater Orientation Angles (20 random draws)",
+    x     = "cos(\u03b3): weight on Dim 1 (Creative Elaboration & Fluency)",
+    y     = "sin(\u03b3): weight on Dim 2 (Skill with Pictorial Convention)"
+  ) +
+  theme_minimal()
+```

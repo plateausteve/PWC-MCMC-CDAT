@@ -1,0 +1,10 @@
+name: Publish Document
+title:
+username:
+account: rpubs
+server: rpubs.com
+hostUrl: rpubs.com
+appId: https://api.rpubs.com/api/v1/document/1323635/bb561f2b688f48ad8da2428392bf8c92
+bundleId: https://api.rpubs.com/api/v1/document/1323635/bb561f2b688f48ad8da2428392bf8c92
+url: http://rpubs.com/steveneheil/1323635
+version: 1

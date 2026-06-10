@@ -1,0 +1,1155 @@
+---
+title: "A Bayesian multidimensional approach to modeling rater heterogeneity in comparative judgment data"
+author: "Steve Heil"
+date: today
+format:
+  revealjs:
+    theme: simple
+    slide-number: true
+    fig-align: center
+    fig-width: 7
+    fig-height: 4.5
+    fontsize: 22px
+    echo: false
+    warning: false
+    message: false
+title-slide-attributes:
+  data-background-image: "images/mcmc_walk_2d.gif"
+  data-background-size: cover
+  data-background-opacity: "0.55"
+  data-notes: "Target 0:20 — I'm Steve Heil, a doctoral candidate at Indiana University Bloomington in Curriculum and Instruction specializing in art education with a minor in quantitative inquiry. Thank you for the opportunity to present this methodological example of using Bayesian multidimensional paired-comparison models to ask whether rater disagreement is only noise or whether some of it can be modeled as structured heterogeneity."
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup}
+library(tidyverse)
+library(ggplot2)
+library(ggrepel)
+library(patchwork)
+library(here)
+library(bayesplot)
+library(MCMCpack)
+library(coda)
+library(bayestestR)
+select <- dplyr::select
+filter <- dplyr::filter
+
+# Load all saved model output
+load(here("Out", "summary1d.Rdata"))
+load(here("Out", "summary2d.Rdata"))
+load(here("Out", "summary2dDP.Rdata"))
+load(here("Out", "summary2dWideThetas.Rdata"))
+load(here("Out", "summary2dDPWideThetas.Rdata"))
+load(here("Out", "mcmc_list1d.Rdata"))
+load(here("Out", "mcmc_list2d.Rdata"))
+load(here("Out", "mcmc_list2dDP.Rdata"))
+load(here("Out", "summary1d_select.Rdata"))
+load(here("Out", "summary2d_select.Rdata"))
+load(here("Out", "ppp1d.Rdata"))
+load(here("Out", "ppp2d.Rdata"))
+load(here("Out", "ppp2dDP.Rdata"))
+load(here("Out", "ppp1d_select.Rdata"))
+load(here("Out", "ppp2d_select.Rdata"))
+
+# Load pairwise data and apply lookup
+load(here("Data", "pairDataCDAT.Rda"))
+pairDataCDAT <- as.data.frame(pairDataCDAT)
+lookup <- c("60"=1121,"61"=1154,"62"=1222,"63"=1637,
+            "64"=1995,"65"=3369,"66"=4004,"67"=4209,
+            "68"=4268,"69"=4841,"70"=5074,"71"=5495,
+            "72"=5710,"73"=8294,"74"=8980,"75"=9899)
+pairDataCDAT$itemj1 <- lookup[as.character(pairDataCDAT$itemj1)]
+pairDataCDAT$itemj2 <- lookup[as.character(pairDataCDAT$itemj2)]
+pairDataCDAT$choice <- lookup[as.character(pairDataCDAT$choice)]
+
+# Reconstruct ppp objects from saved sim matrices and observed binary vector
+observed_binary <- ifelse(pairDataCDAT$choice == pairDataCDAT$itemj1, 1, 0)
+
+compute_ppp_proportion <- function(observed, simulated) {
+  obs_prop <- mean(observed)
+  sim_props <- rowMeans(simulated)
+  sim_correct <- rowMeans(t(apply(simulated, 1,
+                                  function(s) s == observed)))
+  list(
+    observed          = obs_prop,
+    simulated         = sim_props,
+    ppp               = mean(sim_props >= obs_prop),
+    simulated_correct = sim_correct
+  )
+}
+
+# Helper: summarise simulated_correct to mean, median, and 95% CrI
+summarise_correct <- function(ppp_obj) {
+  x   <- ppp_obj$simulated_correct
+  cri <- bayestestR::ci(x, ci = 0.95)
+  list(mean = mean(x), median = median(x),
+       lo95 = cri$CI_low, hi95 = cri$CI_high)
+}
+
+fmt_cri <- function(s) {
+  sprintf("%.1f%% [%.1f%%, %.1f%%]",
+          s$median * 100, s$lo95 * 100, s$hi95 * 100)
+}
+
+cr1d     <- summarise_correct(ppp1d)
+cr2d     <- summarise_correct(ppp2d)
+cr2dDP   <- summarise_correct(ppp2dDP)
+cr1d_sel <- summarise_correct(ppp1d_select)
+cr2d_sel <- summarise_correct(ppp2d_select)
+
+# Row-level posterior predictive correct-choice summaries from 200 draws.
+correct_rates <- data.frame(
+  Model          = factor(c("1D", "2D", "2D-DP"), levels = c("1D", "2D", "2D-DP")),
+  Mean_Correct   = c(cr1d$mean,   cr2d$mean,   cr2dDP$mean),
+  Median_Correct = c(cr1d$median, cr2d$median, cr2dDP$median),
+  Lo95_Correct   = c(cr1d$lo95,   cr2d$lo95,   cr2dDP$lo95),
+  Hi95_Correct   = c(cr1d$hi95,   cr2d$hi95,   cr2dDP$hi95),
+  Correct_CrI    = c(fmt_cri(cr1d), fmt_cri(cr2d), fmt_cri(cr2dDP))
+)
+
+selected_correct_rates <- data.frame(
+  Model    = factor(c("1D", "2D"), levels = c("1D", "2D")),
+  Full     = c(fmt_cri(cr1d), fmt_cri(cr2d)),
+  Selected = c(fmt_cri(cr1d_sel), fmt_cri(cr2d_sel)),
+  Change   = c(
+    sprintf("%+.1f median points", (cr1d_sel$median - cr1d$median) * 100),
+    sprintf("%+.1f median points", (cr2d_sel$median - cr2d$median) * 100)
+  )
+)
+
+# DIC table
+dic_table <- data.frame(
+  Model = factor(c("1D", "2D", "2D-DP"), levels = c("1D", "2D", "2D-DP")),
+  DIC   = c(1025.5, 899.5, 896.8),
+  D_bar = c(999.7, 863.2, 863.4),
+  p_D   = c(25.8, 36.3, 33.4)
+)
+
+# Rater orientation angles — extract via row names (summary2d has no Variable column)
+make_gamma_angles <- function(sumdf) {
+  rows <- sumdf[grep("^gamma\\.", rownames(sumdf)), ]
+  data.frame(
+    ID    = sub("gamma\\.", "", rownames(rows)),
+    gamma = rows[["50%"]],
+    x     = cos(rows[["50%"]]),
+    y     = sin(rows[["50%"]])
+  )
+}
+gammaAngles2d   <- make_gamma_angles(summary2d)
+gammaAngles2dDP <- make_gamma_angles(summary2dDP)
+
+# mcmc matrix for trace plots
+mcmc_mat1d <- do.call(rbind, mcmc_list1d)
+theta_pars  <- grep("^theta", colnames(mcmc_mat1d), value = TRUE)[c(1, 8, 16)]
+alpha_pars  <- grep("^alpha", colnames(mcmc_mat1d), value = TRUE)[c(1, 6)]
+```
+
+## Binary choices, heterogeneous judgments
+
+In comparative judgment (CJ), a rater sees two objects and **chooses one** — simple choice -\> binary data.
+
+But a simple response does not imply a simple judgment process:
+
+- Raters may attend to **different features**
+- Different raters may weight those features **differently**
+- Different raters apply **different perceptual orientations** to the same objects
+
+**Problem:** When raters disagree in paired-comparison data, is that noise, rater misfit, or **structure that can be modeled?**
+
+::: notes
+**Target: 1:00**
+
+Comparative judgment calls for holistic judgment about which of two items is better. Paired comparison data are simple binary outcomes, but the act of judging can still be complex. Different raters may attend to different qualities of the same object, or attend differently to the same features of an object, so disagreement is not automatically error. Raters may have different perceptual orientations. The central question becomes, when raters disagree, must we treat it as misfit or model it as part of the judgment process?
+:::
+
+------------------------------------------------------------------------
+
+## Data and design
+
+::::: columns
+::: {.column width="55%"}
+**Empirical example:** pairwise comparisons of 16 fourth-grade student drawings (Clark Drawing Abilities Test)
+
+- 12 art educators judged pairs of drawings
+- 887 binary comparisons
+- Response: Choose between item *i* and item *j*
+
+*The applied setting illustrates the problem. The broader problem applies to other preference judgments with binary pairwise comparison data.*
+:::
+
+::: {.column width="45%"}
+```{r data-table}
+data.frame(
+  ` ` = c("Items (drawings)", "Raters (art educators)",
+           "Binary comparisons", "Models compared"),
+  Value = c("16", "12", "887", "3")
+) |>
+  knitr::kable(col.names = c("", ""), align = "lr",
+               caption = "Three models fit to the same data: 1D, 2D, 2D-DP")
+```
+:::
+:::::
+
+::: notes
+**Target: 1:00**
+
+This empirical example comes from fourth-grade drawings from the Clark Drawing Abilities Test, judged by 12 art educators using an adaptive comparative judgment, giving 887 binary comparisons.
+
+The art context is useful because heterogeneous judgment is easy to imagine here, but the target contribution is methodological. Similar issues arise in forced-choice tasks, rankings, constructed-response scoring, and other settings where human judgment is compressed into simple observed responses.
+:::
+
+------------------------------------------------------------------------
+
+## Two model-checking questions
+
+**Question 1**
+
+Does a two-dimensional, Bayesian, paired-comparison model reproduce observed rater choices more accurately than a one-dimensional model?
+
+Compares predictive adequacy: Single latent scale vs. rater-specific orientations in a 2D item space
+
+::: notes
+**Target: 0:45**
+
+Does a two-dimensional, Bayesian, paired-comparison model reproduce observed rater choices more accurately than a one-dimensional model? This is not framed as a hypothesis test. It is a predictive adequacy question. If there is improvement in predictive adequacy it may be due to the way the modeling. Both models use the same binary data, so any improvement comes from the latent structure assumed by the model, not from changing the data.
+:::
+
+------------------------------------------------------------------------
+
+## Two model-checking questions
+
+**Question 2**
+
+How does predictive performance change when the analysis is restricted to raters with more similar estimated orientations?
+
+A 1D model should perform better when raters share a similar direction of judgment; if the 2D models are less sensitive to the change, they are already accounting for the heterogeneity.
+
+::: notes
+**Target: 0:50**
+
+Typically when modeling subjective judgment, energy may be invested in rater calibration exercises or wasted when misfit rater judgment data is dispensed with. If raters modeled as having homogeneous orientations in judgment are selected out from the full poo of raters, a unidimensional model using their data should look better.
+
+This contrast helps distinguish between two strategies: restrict the rater pool to reduce heterogeneity, or keep the heterogeneous rater pool and model the heterogeneity directly.
+:::
+
+------------------------------------------------------------------------
+
+## Analytic workflow
+
+```{mermaid}
+%%{init: {"flowchart": {"htmlLabels": true}} }%%
+flowchart LR
+  A["Binary CJ data<br/>887 comparisons<br/>12 raters · 16 items"] --> B["1D model<br/>baseline"]
+  A --> C["2D model<br/>rater orientations"]
+  A --> D["2D-DP model<br/>orientation clusters"]
+  B -. computational<br/>validation .-> H["Stan replication<br/>1D and 2D<br/>prior control +<br/>MH vs. NUTS"]
+  C -. computational<br/>validation .-> H
+  B --> E["Posterior predictive<br/>checks"]
+  C --> E
+  D --> E
+  E --> F["Model comparison<br/>DIC"]
+  F --> G["Selected-rater<br/>contrast<br/>(Q2)"]
+```
+
+*Model specification → predictive checking → model comparison → sensitivity contrast*
+
+::: {.callout-note appearance="minimal"}
+Primary models estimated with MCMCpack paired-comparison functions (Martin, Quinn, & Park, 2011). The multidimensional models were introduced by Yu & Quinn (2022) and are implemented in MCMCpack; the 1D and 2D models were also replicated in RStan.
+:::
+
+::: notes
+**Target: 1:00**
+
+The analytic workfolow shows, from left to right, that the same binary data feed three models: 1D, 2D, and 2D-DP. Then the models are evaluated with posterior predictive checks and DIC, followed by the selected-rater contrast.
+
+The Stan replication is a computational check. The primary models were fit in MCMCpack because those functions implement the multidimensional paired-comparison models, but Stan helps make priors and computation more transparent and allows a prior sensitivity check that is not possible with the fixed priors of the MCMCpack models.
+:::
+
+------------------------------------------------------------------------
+
+## BARG-aligned reporting choices
+
+Kruschke's (2021) Bayesian Analysis Reporting Guidelines emphasize that Bayesian analyses should make the model, computation, posterior checks, and reproducibility visible to the reader.
+
+::::: columns
+::: {.column width="50%"}
+**Analysis goal and model**
+
+- Descriptive/model-checking comparison, not null-hypothesis testing
+- Likelihood and focal parameters stated for 1D, 2D, and 2D-DP models
+- Priors and 2D identification constraints reported in backup slides
+- No ROPE, Bayes factor, or threshold decision rule is used
+:::
+
+::: {.column width="50%"}
+**Computation and posterior checks**
+
+- Posterior predictive checks tied directly to the two modeling questions
+- MCMC diagnostics: $\hat{R}$, ESS, trace, ACF, and density checks
+- Estimation settings and software reported in backup slides
+- RStan replication and prior-sensitivity checks reported in backup slides
+:::
+:::::
+
+*BARG reference: Kruschke (2021), Bayesian Analysis Reporting Guidelines.*
+
+::: notes
+**Target: 0:45**
+
+Kruschke's BARG paper pushed me to make the Bayesian reporting choices explicit: what the model is, what the priors and constraints are, how computation was checked, and how posterior predictions were evaluated.
+
+This analysis is descriptive and model-checking oriented. I am not making ROPE decisions, comparing models by a Bayes-factor, or using threshold claims.
+
+ROPE = Region of Practical Equivalence is a Bayesian way to ask whether an effect is small enough to count as practically equivalent to zero, or to some other null value. Instead of only asking “is the parameter exactly zero?”, you define a range around zero that would be considered practically negligible.
+
+Bayes Factor model comparison checks how likely the data are under each model relative to the other. Yes comparing models, but not through Bayes factors. I am using posterior predictive checks and DIC as descriptive model-checking evidence.
+:::
+
+------------------------------------------------------------------------
+
+## One-dimensional model specification
+
+Baseline: **probit paired-comparison model** with rater-specific discrimination
+
+$$\Pr(y_{rij} = 1) = \Phi\!\left(\alpha_r\,(\theta_i - \theta_j)\right)$$
+
+- $y_{rij} = 1$: rater $r$ chose item $i$ over item $j$
+- $\theta_i$: item location on a single latent continuum
+- $\alpha_r$: rater-specific discrimination
+- $\Phi$: standard normal CDF (probit link)
+
+::: {.callout-note appearance="minimal"}
+Useful for obtaining a latent item ordering, but has only **one latent direction**. Rater heterogeneity may appear as lower discrimination or residual misfit rather than structured variation.
+:::
+
+::: notes
+**Target: 1:10**
+
+In the 1D paired-comparison model, each item has one latent location, and the choice probability depends on the difference between two item locations. This as the baseline model, similar to Thurstone's "law of comparative judgment" case IV. It uses a probit link to linearize the differences between items rather than the logit link of a Bradlye-Terry-Luce model.
+
+The rater-specific discrimination parameter lets raters differ in how strongly they follow that common ordering. But the model still has only one latent direction available. If raters attend to different features, that heterogeneity may show up as lower discrimination or residual misfit rather than as meaningful structure.
+:::
+
+------------------------------------------------------------------------
+
+## Two-dimensional model specification
+
+Each item has **two coordinates** $\boldsymbol{\theta}_i = (\theta_{1i},\, \theta_{2i})$; each rater has an **orientation angle** $\gamma_r$:
+
+$$\Pr(y_{rij} = 1) =
+\Phi\!\left(\mathbf{z}_r^\top(\boldsymbol{\theta}_i-\boldsymbol{\theta}_j)\right),
+\qquad
+\mathbf{z}_r =
+\begin{bmatrix}
+\cos\gamma_r \\
+\sin\gamma_r
+\end{bmatrix}$$
+
+Two raters comparing the same drawings may use **different directional orientations** through the same latent space.
+
+::: {.callout-note appearance="minimal"}
+**Key shift** - 1D: *Which drawing is higher on the single latent continuum?* - 2D: *Which drawing is farther along the direction **this particular rater** appears to use?*
+
+Rater heterogeneity becomes part of the **generative model**.
+:::
+
+::: notes
+**Target: 1:20**
+
+Each drawing has two coordinates. Each rater has an orientation angle through that space. The model asks which drawing is farther along that rater's direction. The two-dimensional model locates each item on two latent dimensions based on the rater orientation parameter, gamma, the cosine and sine of which are multiplied by each difference in theta to tease apart the two dimensions from binary data, also using a probit link to linearize probabilistic differences.
+
+Whereas the 1D model asks which drawing is higher on a common scale; the 2D asks which drawing is farther along the direction this rater appears to use. To the extent to which disagreement is due to rater orientation, disagreement can become part of the generative model, not merely a residual problem after imposing a single ordering.
+:::
+
+------------------------------------------------------------------------
+
+## Identification constraints for the 2D models
+
+The 2D latent space is invariant to rotation and reflection without constraints. The same anchor constraints were used for the **2D** and **2D-DP** models:
+
+::::: columns
+::: {.column width="48%"}
+| Anchor    | Dim 1 | Dim 2 | Interpretation                  |
+|-----------|-------|-------|---------------------------------|
+| Item 5074 | High  | Low   | Creative elaboration & fluency  |
+| Item 5495 | Low   | High  | Skill with pictorial convention |
+:::
+
+::: {.column width="52%"}
+![](images/Anchor%20Items.png){fig-align="center" width="100%"}
+:::
+:::::
+
+::: {.callout-warning appearance="minimal"}
+Dimension labels are **provisional** — conditional on model specification and identification choices, not independently validated constructs.
+:::
+
+::: notes
+**Target: 1:00**
+
+A two-dimensional latent space can be rotated or reflected without changing the likelihood, so the model needs constraints to orient the space. These two items functioned as anchors.
+
+The two anchor drawings define the orientation used for interpretation. Creative elaboration and pictorial convention are provisional labels, not validated constructs. The key claim is not that these are the true dimensions of drawing ability, but that the model can represent structured variation in judgment.
+:::
+
+------------------------------------------------------------------------
+
+## Dirichlet process extension
+
+The **2D-DP model** keeps the same 2D item-space specification and identification constraints, but places a DP prior over rater orientations:
+
+$$\gamma_r \sim G, \qquad G \sim \operatorname{DP}(\alpha_{\mathrm{DP}}G_0), \qquad G_0 = \operatorname{Unif}(0,\pi/2)$$
+
+This allows the model to infer whether rater orientations cluster without fixing the number of groups in advance.
+
+::: notes
+**Target: 0:45**
+
+The DP model keeps the same two-dimensional item-space structure but changes the prior over rater orientations. Instead of assuming every rater orientation is independent or fixing the number of rater groups ahead of time, the DP prior allows the model to borrow strength across raters and infer whether orientations cluster. Estimating **rater orientations with a clustering prior**
+
+gamma_j is both:\
+(1) the judge's latent orientation in the 2D perceptual space\
+(2) an object whose prior distribution is discrete under the DP,\
+allowing judges to share the same gamma value by belonging to the same cluster
+
+The likelihood still tells the model what orientations explain each judge’s choices, but the DP prior says: “rather than estimating 13 wholly independent orientations, consider that some judges may be using effectively the same orientation.”
+:::
+
+------------------------------------------------------------------------
+
+## Posterior predictive checks: What was simulated?
+
+For each model, replicated choice data were simulated from posterior draws:
+
+::::: columns
+::: {.column width="50%"}
+**Check 1: Simulated proportion of item-one choices**
+
+Does the model reproduce the overall balance of binary choices?
+
+This is the conventional posterior predictive p-value check (Levy & Mislevy, 2016): compare the feature of interest both model-implied and observed. In this case, the item-one proportion to its posterior predictive distribution.
+:::
+
+::: {.column width="50%"}
+**Check 2: Simulated correct choices (row-level)**
+
+For each observed comparison, does the simulated choice match the observed choice?
+:::
+:::::
+
+The row-level check is the **more discriminating** test — a model could reproduce the marginal proportion while still failing to reproduce which item was chosen in particular comparisons.
+
+::: notes
+**Target: 1:10**
+
+Posterior predictive checks are the main evidence for both questions. For each model, simulate replicated choice data from posterior draws and compare features of those replicated choices to the observed choices.
+
+The item-one proportion is a broad check of overall balance. The row-level correct-choice check is more demanding: it asks whether the simulated choice matches the observed choice for each comparison row.
+
+A model can pass the standard PPMC while still failing to reproduce the actual pattern of choices.
+:::
+
+------------------------------------------------------------------------
+
+## Predictive results and model comparison
+
+```{r predictive-model-comparison}
+left_join(correct_rates, dic_table, by = "Model") |>
+  mutate(
+    `Row-level correct` = Correct_CrI,
+    `ΔDIC` = c("—", "-125.9", "-2.7"),
+    DIC = round(DIC, 1),
+    Comment = c(
+      "Baseline",
+      "Dimensionality drives improvement",
+      "Clustering adds interpretation"
+    )
+  ) |>
+  select(Model, `Row-level correct`, DIC, `ΔDIC`, Comment) |>
+  knitr::kable(align = "lrrrl")
+```
+
+- All models reproduce the **overall balance** of item-one choices
+- Stronger distinction at the **row level**: 1D median `r sprintf("%.1f%%", cr1d$median * 100)`, 2D/2D-DP medians about `r sprintf("%.1f%%", cr2d$median * 100)`--`r sprintf("%.1f%%", cr2dDP$median * 100)`
+- DIC shows the same pattern: large 1D → 2D gain; modest 2D → 2D-DP gain
+
+*The DP extension helps nudge gammas and describe rater clustering but is not the primary source of predictive improvement.*
+
+::: {.callout-note appearance="minimal"}
+Consistent with BARG, model comparison is interpreted as descriptive evidence about predictive adequacy. I am not using DIC as a threshold-based decision rule.
+:::
+
+::: notes
+**Target: 1:25**
+
+Start with the main result. All models can reproduce the overall balance of item-one choices, but the row-level check separates them.
+
+The 1D model reproduces about 62 percent of observed choices. The 2D and 2D-DP models are closer to 68 percent. That is the main predictive improvement.
+
+DIC tells the same broad story, with a large improvement from 1D to 2D and only a small additional improvement from 2D to 2D-DP.
+:::
+
+------------------------------------------------------------------------
+
+## Item space and rater orientations
+
+::::: columns
+::: {.column width="50%"}
+```{r theta-slide, fig.height=4.5, fig.width=5}
+item_ids_2d <- c("1121", "1154", "1222", "1637", "1995", "3369",
+                 "4004", "4209", "4268", "4841", "5074", "5495",
+                 "5710", "8294", "8980", "9899")
+item_colors_2d <- setNames(scales::hue_pal()(16), item_ids_2d)
+
+post_df_slide <- map_dfr(item_ids_2d, \(id) {
+  map_dfr(seq_along(mcmc_list2d), \(ch) {
+    mat <- as.matrix(mcmc_list2d[[ch]])
+    tibble(item   = id,
+           theta1 = mat[, paste0("theta1.", id)],
+           theta2 = mat[, paste0("theta2.", id)])
+  })
+}) |> mutate(item = factor(item, levels = item_ids_2d))
+
+means_slide <- post_df_slide |>
+  group_by(item) |>
+  summarise(theta1 = mean(theta1), theta2 = mean(theta2))
+
+ggplot(post_df_slide, aes(x = theta1, y = theta2, color = item)) +
+  geom_point(alpha = 0.06, size = 0.6, shape = 16) +
+  geom_point(data = means_slide, shape = 3, size = 3.5, stroke = 1.1) +
+  geom_label_repel(
+    data = means_slide, aes(label = item),
+    size = 2.5, label.size = 0.2,
+    label.padding = unit(0.12, "lines"), show.legend = FALSE
+  ) +
+  scale_color_manual(values = item_colors_2d) +
+  labs(title = "Item posterior samples (2D model)",
+       x = bquote("Creative Elaboration & Fluency" ~ (theta[1])),
+       y = bquote("Skill with Pictorial Convention" ~ (theta[2]))) +
+  theme_minimal(base_size = 12) +
+  coord_fixed() +
+  theme(legend.position = "none")
+```
+:::
+
+::: {.column width="50%"}
+```{r gamma-slide, fig.height=4.5, fig.width=5}
+ggplot(gammaAngles2d, aes(x = 0, y = 0, xend = x, yend = y)) +
+  geom_segment(arrow = arrow(length = unit(0.15, "cm")),
+               linewidth = 0.7) +
+  coord_fixed() +
+  geom_text_repel(aes(x = x, y = y, label = ID),
+                  size = 3, segment.color = NA,
+                  nudge_x = 0.05, nudge_y = 0.05,
+                  max.overlaps = Inf) +
+  labs(title = "Rater orientation median angles (2D model)",
+       x = "cos(γᵣ): weight on Dim 1",
+       y = "sin(γᵣ): weight on Dim 2") +
+  theme_minimal(base_size = 12)
+```
+:::
+:::::
+
+*Rater disagreement becomes a difference in orientation through the same latent item space — not only deviation from a single ordering.*
+
+::: notes
+**Target: 1:15**
+
+On the left, the drawings are located in a two-dimensional latent space as a full posterior density. On the right, each arrow represents a rater's median estimated orientation through that same space.
+
+Some raters orient more toward one dimension and others more toward the other. That changes the interpretation of disagreement. In the 1D model, departures from the dominant order can look like lower consistency. In the 2D model, some of that variation becomes a difference in orientation through the item space.
+:::
+
+------------------------------------------------------------------------
+
+## Selected-rater contrast
+
+Fit models to a restricted subset of five raters with **more similar estimated orientations** — a sensitivity contrast, not a claim that selected raters are superior.
+
+```{r selected-rater-main-table}
+selected_correct_rates |>
+  knitr::kable(align = "lrrr")
+```
+
+- The **1D model becomes more competitive** when rater orientations are more homogeneous
+- The selected-rater 1D and 2D posterior predictive distributions overlap substantially
+
+::: {.callout-note appearance="minimal"}
+This sensitivity result is about the changing **predictive contrast** after heterogeneity is reduced.
+:::
+
+::: notes
+**Target: 1:00**
+
+The selected-rater analysis is not about identifying better judges. It asks what happens when rater heterogeneity is reduced.
+
+The 1D model improves substantially with the more homogeneous rater subset. The 2D model changes less. That is consistent with the argument that the 2D model is already accounting for some systematic orientation heterogeneity in the full rater pool.
+
+The tradeoff is important: restricting raters can make a single scale cleaner, but it may remove meaningful information about variation in judgment. Discarding data from raters who don't agree doesn't improve the predictive adequacy of the model that is already modeling their orientation.
+:::
+
+------------------------------------------------------------------------
+
+## Diagnostics and RStan replication
+
+**MCMC diagnostics (all models)**
+
+- Gelman-Rubin $\hat{R}$ close to 1.0 across all parameters
+- ESS \> 1,000 for all parameters
+- Trace plots and ACF plots inspected; no evidence of poor mixing
+- These diagnostics address BARG's computation-reporting emphasis: convergence and resolution of retained posterior draws
+
+**RStan replication of the 1D model**
+
+- Replicates MCMCpack 1D model in Stan with explicit prior specification
+- Item ranking correlation between implementations: $\rho_S \approx 0.99$
+- Stan's HMC yields slightly wider credible intervals (more thorough joint posterior exploration)
+- Substantive interpretation unchanged
+
+*Primary inferential comparison is based on posterior predictive behavior, not parameter estimates alone.*
+
+::: notes
+**Target: 1:00**
+
+The MCMC diagnostics looked acceptable for the main MCMCpack models: R-hat near 1, ESS above 1,000, and trace/ACF checks show no concerning patterns.
+
+The Stan replication was included to make the priors explicit and to check whether the substantive conclusions were artifacts of the MCMCpack implementation. The 1D item ranking was nearly identical across implementations, although Stan gave wider credible intervals.
+
+MCMCpack was useful because it implements the paired-comparison models directly, including the multidimensional model.
+
+Stan was useful because it made the priors explicit and gave stronger computational diagnostics.
+
+MCMCpack’s MH sampler may produce usable-looking output while exploring the posterior less thoroughly; Stan’s HMC/NUTS is more demanding and often reveals when the posterior geometry is difficult.
+
+I'd like to close by reminding that the main comparison is based on posterior predictive behavior, not only parameter estimates.
+:::
+
+------------------------------------------------------------------------
+
+## Implications for modeling judgment
+
+Binary choice data can carry more information than just a rank order.
+
+- A **1D model** is useful when the goal is to summarize items on a single latent scale
+
+- When judgments involve **complex objects and heterogeneous raters**, a single scale may compress meaningful variation
+
+- The **2D model** asks whether rater disagreement reflects different directions through a shared latent item space
+
+- The **DP extension** asks whether those directions cluster
+
+This problem is not specific to art: other settings where human judgments are reduced to simple observed responses may share this structure.
+
+::: notes
+**Target: 1:00**
+
+Stepping back from the art example, binary choice data can contain more structure than a rank order. THere may be multiple dimensions contributing, especially in the difficult calls where discrimination is most difficult for the raters.
+
+A 1D model is useful when a single latent scale is the goal and the rater pool is reasonably homogeneous. But when objects are complex and raters are heterogeneous, one scale may compress meaningful variation.
+
+The 2D model asks whether disagreement reflects different directions through a shared latent space. The DP extension asks whether those directions cluster. The broader relevance is any setting where human judgment is observed through simple responses.
+:::
+
+------------------------------------------------------------------------
+
+## Closing claim {.center}
+
+**Q1:** Does the 2D model reproduce observed rater choices more accurately?
+
+→ **Yes.** Row-level simulated correct choices favor the 2D models: median about `r sprintf("%.0f%%", cr2d$median * 100)` versus `r sprintf("%.0f%%", cr1d$median * 100)` for 1D.
+
+**Q2:** What happens when the rater pool is restricted?
+
+→ **The 1D model becomes more competitive** — only the unidimensional model benefits when rater heterogeneity is reduced.
+
+::: notes
+**Target: 0:40**
+
+Returning here to the two model-checking questions with evidence from this applied example, For Q1, the answer is yes in this example: the 2D models reproduce row-level choices better than the 1D model.
+
+For Q2, the 1D model becomes more competitive after restricting the rater pool, which supports the idea that this unidimensional model benefit when heterogeneity is reduced, but for these 2D models heterogenous raters have no effect, "the more the merrier" for the 2D model.
+:::
+
+------------------------------------------------------------------------
+
+The methodological question is not only *which item is preferred.*
+
+It is also **what latent direction through the item space each judge appears to use** when making that preference.
+
+> Multidimensional Bayesian comparative judgment models can turn rater disagreement into interpretable structure.
+
+::: notes
+**Target: 0:30**
+
+The question is not only which item is preferred; it is also what direction through the item space each judge appears to use when making that preference.
+
+The final takeaway is that multidimensional Bayesian comparative judgment models have provided in this instance one way to model rater disagreement rather than automatically treating it as noise or misfit.
+:::
+
+------------------------------------------------------------------------
+
+# Backup Slides {.center background-color="#f0f0f0"}
+
+*Available for questions on model specification, priors, estimation, diagnostics, or interpretation*
+
+------------------------------------------------------------------------
+
+## A. Full model estimation settings
+
+```{r est-table}
+data.frame(
+  Model      = c("1D", "2D", "2D-DP", "1D (Stan)", "2D (Stan)"),
+  Software   = c("MCMCpack", "MCMCpack", "MCMCpack", "RStan", "RStan"),
+  Chains     = c(3, 3, 3, 4, 4),
+  Iterations = c("50,000", "20,000", "40,000", "2,000 sampling", "2,000 sampling"),
+  `Burn-in`  = c("500", "200", "400", "1,000 warmup", "1,000 warmup"),
+  Thinning   = c(20, 20, 20, "—", "—"),
+  Parameters = c("θᵢ, αᵣ", "θ₁ᵢ, θ₂ᵢ, γᵣ",
+                 "θ₁ᵢ, θ₂ᵢ, γᵣ, clusters", "θᵢ, αᵣ", "θ₁ᵢ, θ₂ᵢ, γᵣ")
+) |>
+  knitr::kable(align = "llcccll")
+```
+
+PPMC simulations: 200 draws from retained posterior samples for all three MCMCpack models.
+
+------------------------------------------------------------------------
+
+## B. Prior specification and constraints
+
+| Parameter | 1D | 2D | 2D-DP |
+|------------------|------------------|------------------|------------------|
+| Item locations $\theta$ | $N(0,\,1)$ | $N_2(\mathbf{0},\,\mathbf{I}_2)$ | $N_2(\mathbf{0},\,\mathbf{I}_2)$ |
+| Rater discrimination $\alpha_r$ | $N(0,\,4)$ | — | — |
+| Rater orientation $\gamma_r$ | — | $\operatorname{Unif}(0,\,\pi/2)$ | $\gamma_r \sim G,\; G \sim \operatorname{DP}(\alpha_{\mathrm{DP}} G_0)$ |
+| DP concentration $\alpha_{\mathrm{DP}}$ | — | — | $\operatorname{Gamma}(0.5,\,2)$ |
+
+**Identification anchors (2D models):**
+
+- Item 5074 constrained: $\theta_1 > 0$, $\theta_2 < 0$
+- Item 5495 constrained: $\theta_1 < 0$, $\theta_2 > 0$
+
+::: {.callout-warning appearance="minimal"}
+Dimension labels are interpretive summaries of the identified latent space — not independently validated constructs.
+:::
+
+------------------------------------------------------------------------
+
+## C. Prior sensitivity check: 2D theta scale
+
+The focal 2D Stan replication was refit under narrower, default, and broader priors on item coordinates:
+
+$$\theta_{1i},\, \theta_{2i} \sim \operatorname{Normal}(0,\, \mathrm{SD} \in \{1,2,4\})$$
+
+| Prior | Posterior predictive summary | Agreement with default | Diagnostics | Interpretation |
+|---------------|--------------:|--------------:|--------------:|---------------|
+| Narrower SD = 1 | 67.7% \[67.2%, 68.1%\] | $r = .989$ to $.991$ | max $\hat{R}=1.001$; min ESS = 3101; 0 div. | Converged well; substantively similar |
+| Default SD = 2 | 68.7% \[68.2%, 69.1%\] | Reference | max $\hat{R}=1.003$; min ESS = 1671; 0 div. | Main Stan replication |
+| Broader SD = 4 | 69.1% \[68.7%, 69.5%\] | $r = .991$ to $.997$ | max $\hat{R}=2.896$; min ESS = 2; 6 div. | Did not converge |
+| Broader SD = 4, tuned HMC | 65.7% \[65.3%, 66.2%\] | $r = .991$ to $.996$ | max $\hat{R}=2.855$; min ESS = 2; 0 div. | Still did not converge |
+
+::: {.callout-warning appearance="minimal"}
+The narrower prior converges well and gives a similar 2D interpretation. The broader prior remains unstable even after stricter HMC settings, so broad-prior predictive summaries are not interpreted.
+:::
+
+*Interpretation: with 887 comparisons, 16 items, and 12 raters, the likelihood does not fully discipline a very broad 2D item-coordinate prior. Moderate regularization is needed for a stable posterior fit.*
+
+------------------------------------------------------------------------
+
+## D. Identification of the two-dimensional latent space
+
+A 2D latent space is **invariant to rotation and reflection** without constraints — the likelihood is unchanged by any rigid transformation of item coordinates.
+
+```{r anchor-diagram, fig.height=3.5}
+anchors <- data.frame(
+  x = c(1, -1), y = c(-1, 1),
+  label = c("Item 5074\nHigh Dim 1 · Low Dim 2",
+            "Item 5495\nLow Dim 1 · High Dim 2")
+)
+ggplot(anchors, aes(x, y)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray60") +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray60") +
+  geom_point(size = 5) +
+  geom_label(aes(label = label), size = 3.5,
+             nudge_y = 0.25, nudge_x = 0.1) +
+  coord_fixed(xlim = c(-1.8, 1.8), ylim = c(-1.8, 1.8)) +
+  labs(x = "Dimension 1: Creative Elaboration & Fluency",
+       y = "Dimension 2: Skill with Pictorial Convention",
+       title = "Anchor items fix the orientation of the latent plane") +
+  theme_minimal(base_size = 13)
+```
+
+------------------------------------------------------------------------
+
+## E. MCMC diagnostics: Trace plots
+
+```{r trace, fig.height=4.5}
+mcmc_trace(mcmc_list1d, pars = c(theta_pars, alpha_pars)) +
+  labs(title = "Representative trace plots — 1D model (3 chains)") +
+  theme_minimal(base_size = 11)
+```
+
+*Representative parameters shown; full diagnostics inspected for all focal parameters.*
+
+------------------------------------------------------------------------
+
+## F. MCMC diagnostics: Autocorrelation and posterior densities
+
+::::: columns
+::: {.column width="50%"}
+```{r acf, fig.height=4.2, fig.width=5}
+mcmc_acf(mcmc_list1d, pars = theta_pars[1:2]) +
+  labs(title = "Autocorrelation — 1D model") +
+  theme_minimal(base_size = 11)
+```
+:::
+
+::: {.column width="50%"}
+```{r dens-overlay, fig.height=4.2, fig.width=5}
+mcmc_dens_overlay(mcmc_list1d, pars = theta_pars[1:2]) +
+  labs(title = "Posterior densities — 1D model") +
+  theme_minimal(base_size = 11)
+```
+:::
+:::::
+
+Thinning interval of 20 reduces autocorrelation; ESS \> 1,000 for all parameters across all three models.
+
+------------------------------------------------------------------------
+
+## G. Posterior predictive check: Item-one choice proportion
+
+:::::: columns
+::: {.column width="33%"}
+![](images/PP%20Density%20Plot%201d.png){fig-align="center" width="100%"}
+:::
+
+::: {.column width="33%"}
+![](images/PP%20Density%20Plot%202D.png){fig-align="center" width="100%"}
+:::
+
+::: {.column width="33%"}
+![](images/PP%20Density%20Plot%202dDP.png){fig-align="center" width="100%"}
+:::
+::::::
+
+All models reproduce the overall balance of item-one choices. This yields the Levy & Mislevy-style posterior predictive p-value; row-level correct-choice checks were more discriminating.
+
+------------------------------------------------------------------------
+
+## H. Posterior predictive check: Simulated correct choices
+
+::::: columns
+::: {.column width="55%"}
+```{r correct-bar, fig.height=4}
+ggplot(correct_rates, aes(x = Model, y = Median_Correct)) +
+  geom_col(width = 0.5, fill = "steelblue") +
+  geom_errorbar(aes(ymin = Lo95_Correct, ymax = Hi95_Correct),
+                width = 0.12, linewidth = 0.7) +
+  geom_text(aes(label = scales::percent(Median_Correct, accuracy = 0.1)),
+            vjust = -0.4, size = 5) +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 0.8)) +
+  labs(title = "Row-level simulated correct-choice rate",
+       subtitle = "Bars = median; error bars = 95% CrI across posterior predictive draws",
+       y = "Proportion correct", x = NULL) +
+  theme_minimal(base_size = 14)
+```
+:::
+
+::: {.column width="45%"}
+This check evaluates whether simulated choices match the observed choice **at the comparison-row level.**
+
+- About a 6 median-point gain: 1D → 2D
+- 2D and 2D-DP perform similarly
+- Improvement comes from richer latent structure, not more data
+:::
+:::::
+
+------------------------------------------------------------------------
+
+## I. Correct choices by item-quality contrast
+
+Predictions vary by how separated the compared items are in the latent space:
+
+- **High/Low** comparisons: highest accuracy — large quality gap provides strong discriminative signal
+- **Within-tier** comparisons: lowest accuracy — items close in latent space are genuinely more ambiguous
+
+::: {.callout-note appearance="minimal"}
+Eight of 15 contrasts (primarily within-quality-tier pairings) have credible intervals crossing zero — the posterior evidence is inconclusive about whether they differ in predictive accuracy. A frequentist ANOVA on the same draws would declare all 15 significant (treating 200 posterior draws as independent observations).
+:::
+
+------------------------------------------------------------------------
+
+## J. DIC and effective number of parameters
+
+```{r dic-detail}
+dic_table |>
+  mutate(
+    delta = c("—", "-125.9", "-2.7"),
+    DIC   = round(DIC, 1),
+    D_bar = round(D_bar, 1),
+    p_D   = round(p_D, 1)
+  ) |>
+  knitr::kable(
+    col.names = c("Model", "DIC", "D̄ (mean deviance)",
+                  "p_D (eff. params)", "ΔDIC vs. previous"),
+    align = "lrrrr"
+  )
+```
+
+Major improvement from 1D → 2D; the DP improvement over 2D is modest (\< 3 DIC units, well below the conventional 5-unit threshold for meaningfully different models — Spiegelhalter et al., 2002).
+
+*Dimensionality matters more than the clustering extension for predictive adequacy in this dataset.*
+
+::: {.callout-note appearance="minimal"}
+The DP model has more formal machinery, but a lower $p_D$ than the 2D model because $p_D$ is an **effective** complexity estimate, not a raw parameter count. The DP prior partially pools rater orientations into shared structure, so some nominally separate rater effects behave less like independently estimated free parameters.
+:::
+
+------------------------------------------------------------------------
+
+## K. Selected-rater model comparison
+
+**Which raters were selected:** raters with $\gamma$ estimates in the middle range of the orientation distribution — those whose perceptual orientations were most similar to each other.
+
+**Purpose:** a sensitivity contrast showing what happens when rater heterogeneity is reduced, not a claim that selected raters are superior judges.
+
+```{r selected-rater-k-table}
+data.frame(
+  Model = c("1D", "2D", "2D-DP"),
+  `Full pool row-level correct`     = c(fmt_cri(cr1d), fmt_cri(cr2d), fmt_cri(cr2dDP)),
+  `Selected-rater row-level correct` = c(fmt_cri(cr1d_sel), fmt_cri(cr2d_sel), "—"),
+  Interpretation = c(
+    "Benefits from homogeneity",
+    "Similar after restriction",
+    "Not refit for this sensitivity contrast"
+  ),
+  check.names = FALSE
+) |>
+  knitr::kable(align = "llll")
+```
+
+The 1D model benefits more from the restriction — consistent with the claim that the 2D models are already capturing systematic orientation heterogeneity.
+
+------------------------------------------------------------------------
+
+## L. 2D versus 2D-DP rater orientation plots
+
+::::: columns
+::: {.column width="50%"}
+```{r gamma-2d-back, fig.height=4.5, fig.width=5}
+ggplot(gammaAngles2d, aes(x = 0, y = 0, xend = x, yend = y)) +
+  geom_segment(arrow = arrow(length = unit(0.15, "cm")), linewidth = 0.7) +
+  coord_fixed() +
+  geom_text_repel(aes(x = x, y = y, label = ID),
+                  size = 3, segment.color = NA, max.overlaps = Inf) +
+  labs(title = "2D model",
+       x = "cos(γᵣ): weight on Dim 1",
+       y = "sin(γᵣ): weight on Dim 2") +
+  theme_minimal(base_size = 12)
+```
+:::
+
+::: {.column width="50%"}
+```{r gamma-2dDP-back, fig.height=4.5, fig.width=5}
+ggplot(gammaAngles2dDP, aes(x = 0, y = 0, xend = x, yend = y)) +
+  geom_segment(arrow = arrow(length = unit(0.15, "cm")), linewidth = 0.7) +
+  coord_fixed() +
+  geom_text_repel(aes(x = x, y = y, label = ID),
+                  size = 3, segment.color = NA, max.overlaps = Inf) +
+  labs(title = "2D-DP model",
+       x = "cos(γᵣ): weight on Dim 1",
+       y = "sin(γᵣ): weight on Dim 2") +
+  theme_minimal(base_size = 12)
+```
+:::
+:::::
+
+The DP prior can sharpen clustering; substantive interpretation of orientation structure is similar across both models.
+
+------------------------------------------------------------------------
+
+## M. RStan replication of the 1D model
+
+| Aspect                   | MCMCpack       | RStan                 |
+|--------------------------|----------------|-----------------------|
+| Sampler                  | Random-walk MH | HMC (NUTS)            |
+| $\theta$ prior           | $N(0, 4)$      | $N(0, 4)$             |
+| $\alpha$ prior           | $N(0, 4)$      | $N(0, 4)$             |
+| Chains × iterations      | 3 × 50,000     | 4 × 2,000             |
+| $\hat{R}$                | ≤ 1.01         | ≤ 1.01                |
+| Item ranking correlation | —              | $\rho_S \approx 0.99$ |
+| CrI width (relative)     | Narrower       | \~1.5× wider          |
+
+Stan's HMC explores the joint posterior more thoroughly, yielding slightly wider credible intervals — suggesting MCMCpack's CrIs may be mildly anti-conservative. Substantive interpretation unchanged.
+
+------------------------------------------------------------------------
+
+## M2. RStan replication of the 2D model
+
+```{r stan-2d-rep-table}
+library(rstan)
+stan_fit_2d_rep <- readRDS(here("Out", "stan_fit_2d.rds"))
+
+item_ids_rep <- c("1121","1154","1222","1637","1995","3369",
+                  "4004","4209","4268","4841","5074","5495",
+                  "5710","8294","8980","9899")
+
+# MCMCpack posterior means for theta1 and theta2
+mcmc_m2d <- do.call(rbind, mcmc_list2d)
+mcmc_t1m <- colMeans(mcmc_m2d[, paste0("theta1.", item_ids_rep)])
+mcmc_t2m <- colMeans(mcmc_m2d[, paste0("theta2.", item_ids_rep)])
+
+# Stan posterior means
+stan_ex2d <- rstan::extract(stan_fit_2d_rep, pars = c("theta1", "theta2"))
+stan_t1m  <- colMeans(stan_ex2d$theta1)
+stan_t2m  <- colMeans(stan_ex2d$theta2)
+
+rho1 <- cor(mcmc_t1m, stan_t1m, method = "spearman")
+rho2 <- cor(mcmc_t2m, stan_t2m, method = "spearman")
+
+# R-hat: MCMCpack via coda; Stan via rstan::summary
+mcmc_rhat_2d <- max(
+  coda::gelman.diag(mcmc_list2d, multivariate = FALSE)$psrf[, "Point est."],
+  na.rm = TRUE
+)
+stan_rhat_2d <- max(
+  rstan::summary(stan_fit_2d_rep)$summary[, "Rhat"],
+  na.rm = TRUE
+)
+
+data.frame(
+  Aspect = c("Sampler",
+             "$\\theta_1, \\theta_2$ prior",
+             "$\\gamma_r$ prior",
+             "Identification anchors",
+             "Chains $\\times$ iterations",
+             "$\\hat{R}$ (max)",
+             "Dim 1 rank correlation",
+             "Dim 2 rank correlation",
+             "CrI width (relative)"),
+  MCMCpack = c("Random-walk MH",
+               "$N_2(\\mathbf{0}, \\mathbf{I}_2)$",
+               "$\\operatorname{Unif}(0, \\pi/2)$",
+               "Items 5074 & 5495",
+               "3 $\\times$ 20,000",
+               sprintf("$\\leq %.3f$", mcmc_rhat_2d),
+               "—", "—",
+               "Narrower"),
+  RStan    = c("HMC (NUTS)",
+               "$N_2(\\mathbf{0}, \\mathbf{I}_2)$",
+               "$\\operatorname{Unif}(0, \\pi/2)$",
+               "Items 5074 & 5495",
+               "4 $\\times$ 2,000",
+               sprintf("$\\leq %.3f$", stan_rhat_2d),
+               sprintf("$\\rho_S \\approx %.2f$", rho1),
+               sprintf("$\\rho_S \\approx %.2f$", rho2),
+               "Broader (see slide N)"),
+  check.names = FALSE
+) |>
+  knitr::kable(col.names = c("Aspect", "MCMCpack", "RStan"), align = "lll")
+```
+
+Same identification constraints applied in both implementations. Stan yields broader posterior clouds in the 2D item space — consistent with the 1D finding. Posterior cloud comparison is in slide N.
+
+------------------------------------------------------------------------
+
+## N. 2D posterior samples: MCMCpack vs. Stan {.smaller}
+
+```{r posterior-density-comparison, fig.width=12, fig.height=5}
+library(patchwork)
+library(rstan)
+
+stan_fit_2d <- readRDS(here("Out", "stan_fit_2d.rds"))
+stan_draws  <- rstan::extract(stan_fit_2d, pars = c("theta1", "theta2"))
+
+item_ids_plot <- c("1121", "1154", "1222", "1637", "1995", "3369",
+                   "4004", "4209", "4268", "4841", "5074", "5495",
+                   "5710", "8294", "8980", "9899")
+item_colors_plot <- setNames(scales::hue_pal()(16), item_ids_plot)
+
+mcmc_post_df <- map_dfr(item_ids_plot, \(id) {
+  map_dfr(seq_along(mcmc_list2d), \(ch) {
+    mat <- as.matrix(mcmc_list2d[[ch]])
+    tibble(item  = id,
+           theta1 = mat[, paste0("theta1.", id)],
+           theta2 = mat[, paste0("theta2.", id)])
+  })
+}) |> mutate(item = factor(item, levels = item_ids_plot))
+
+stan_post_df <- map_dfr(seq_along(item_ids_plot), \(i) {
+  tibble(item   = item_ids_plot[i],
+         theta1 = stan_draws$theta1[, i],
+         theta2 = stan_draws$theta2[, i])
+}) |> mutate(item = factor(item, levels = item_ids_plot))
+
+mcmc_means_plot <- mcmc_post_df |> group_by(item) |>
+  summarise(theta1 = mean(theta1), theta2 = mean(theta2))
+stan_means_plot  <- stan_post_df  |> group_by(item) |>
+  summarise(theta1 = mean(theta1), theta2 = mean(theta2))
+
+# Shared axis limits so both panels represent the same 2D space
+x_lim_plot <- range(c(mcmc_post_df$theta1, stan_post_df$theta1))
+y_lim_plot <- range(c(mcmc_post_df$theta2, stan_post_df$theta2))
+
+make_density_plot <- function(df, means_df, title, xlim, ylim) {
+  ggplot(df, aes(x = theta1, y = theta2, color = item)) +
+    geom_point(alpha = 0.06, size = 0.6, shape = 16) +
+    geom_point(data = means_df, shape = 3, size = 3.5, stroke = 1.1) +
+    ggrepel::geom_label_repel(
+      data = means_df, aes(label = item),
+      size = 2.5, label.size = 0.2,
+      label.padding = unit(0.12, "lines"), show.legend = FALSE
+    ) +
+    scale_color_manual(values = item_colors_plot) +
+    labs(title = title,
+         x = expression(theta[1]), y = expression(theta[2])) +
+    theme_minimal(base_size = 11) +
+    coord_fixed(xlim = xlim, ylim = ylim) +
+    theme(legend.position = "none")
+}
+
+make_density_plot(mcmc_post_df, mcmc_means_plot, "MCMCpack (MH sampler)",
+                  xlim = x_lim_plot, ylim = y_lim_plot) |
+make_density_plot(stan_post_df,  stan_means_plot,  "Stan (HMC/NUTS)",
+                  xlim = x_lim_plot, ylim = y_lim_plot) +
+  plot_annotation(
+    caption = "All post-warmup draws shown; + marks posterior mean. Stan clouds are broader, consistent with more thorough joint posterior exploration.",
+    theme = theme(plot.caption = element_text(size = 9, hjust = 0))
+  )
+```
+
+------------------------------------------------------------------------
+
+## O. Limitations and next steps
+
+**Current limitations**
+
+- Small item set: 16 drawings
+- Limited rater pool: 12 art educators
+- Dimension labels provisional and anchor-dependent
+- No external validity evidence for estimated dimensions
+
+**Future directions**
+
+- Replication with more items and more raters
+- Preregistered model checks
+- Additional Stan reparameterization or sampler tuning for very broad priors
+- PSIS-LOO as an alternative to DIC
+- External validity evidence for the identified dimensions
+- Comparison with richer rater models (e.g., mixture of rater types)
+
+------------------------------------------------------------------------
+
+## P. Key takeaways {.center}
+
+1.  Binary paired-comparison data can hide **multidimensional judgment processes**
+
+2.  2D models improved **row-level predictive reproduction** of observed choices (median `r sprintf("%.1f%%", cr1d$median * 100)` → about `r sprintf("%.1f%%", cr2d$median * 100)`--`r sprintf("%.1f%%", cr2dDP$median * 100)`)
+
+3.  Rater orientation angles $\gamma$ made **heterogeneity interpretable** rather than simply problematic
+
+4.  Selected-rater analyses show what is **gained and lost** by restricting the rater pool rather than modeling it
+
+5.  The central contrast: heterogeneity is either **removed** (rater restriction) or **modeled** (2D / 2D-DP structure)

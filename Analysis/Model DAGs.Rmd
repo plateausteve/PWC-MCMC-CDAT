@@ -1,0 +1,196 @@
+---
+title: "Model DAGs: 2D and 2D-DP Paired-Comparison Models"
+author: "Steve Heil"
+date: "`r Sys.Date()`"
+knit: (function(input, ...) { rmarkdown::render(input, output_dir = here::here("Out"), ...) })
+output:
+  html_document:
+    toc: true
+    fig_caption: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(DiagrammeR)
+```
+
+These plate diagrams show the generative structure of the 2D and 2D-DP
+paired-comparison models using standard plate-notation conventions:
+
+- **Open circle** — latent stochastic variable
+- **Gray filled circle** — observed variable
+- **Dark filled circle** — fixed hyperparameter / constant
+- **Dashed rectangle** — plate (replication over indexed set)
+
+---
+
+## 2D Model
+
+Each item $i$ has two latent coordinates $\boldsymbol{\theta}_i = (\theta_{1i},
+\theta_{2i})$. Each rater $r$ has an orientation angle $\gamma_r \in [0,
+\pi/2]$, which determines how they project the 2D item space onto a
+one-dimensional decision axis.
+
+$$\Pr(y_{rij} = 1) = \Phi\!\left(\mathbf{z}_r^\top(\boldsymbol{\theta}_i -
+\boldsymbol{\theta}_j)\right), \qquad \mathbf{z}_r = \begin{bmatrix}\cos
+\gamma_r \\ \sin \gamma_r \end{bmatrix}$$
+
+```{r dag-2d, fig.width=6, fig.height=7}
+grViz("
+digraph model_2d {
+
+  graph [rankdir=TB, fontname=Helvetica, fontsize=12,
+         label='2D Paired-Comparison Model', labelloc=t]
+  node  [fontname=Helvetica, fontsize=11]
+  edge  [fontname=Helvetica, fontsize=10]
+
+  # ── Hyperparameters (outside all plates) ──────────────────────────────
+  mu0    [label=<&mu;<SUB>0</SUB>, &Sigma;<SUB>0</SUB><BR/>(item prior)>,
+          shape=ellipse, style=filled, fillcolor='#3d3d3d', fontcolor=white]
+  gprior [label=<Unif(0, &pi;/2)<BR/>(&gamma; prior)>,
+          shape=ellipse, style=filled, fillcolor='#3d3d3d', fontcolor=white]
+
+  # ── Item plate ────────────────────────────────────────────────────────
+  subgraph cluster_items {
+    style=dashed; color=steelblue; penwidth=1.5;
+    label='i = 1, \u2026, J  (items)'; fontcolor=steelblue;
+
+    theta [label=<&theta;<SUB>i</SUB> = (&theta;<SUB>1i</SUB>, &theta;<SUB>2i</SUB>)>,
+           shape=ellipse]
+  }
+
+  # ── Rater plate ───────────────────────────────────────────────────────
+  subgraph cluster_raters {
+    style=dashed; color=darkorange; penwidth=1.5;
+    label='r = 1, \u2026, R  (raters)'; fontcolor=darkorange;
+
+    gamma [label=<&gamma;<SUB>r</SUB>>, shape=ellipse]
+
+    # ── Comparison plate (nested) ──────────────────────────────────────
+    subgraph cluster_pairs {
+      style=dashed; color=gray40; penwidth=1;
+      label='(i, j) pairs'; fontcolor=gray40;
+
+      y [label=<y<SUB>rij</SUB>>,
+         shape=ellipse, style=filled, fillcolor='#cccccc']
+    }
+  }
+
+  # ── Edges ─────────────────────────────────────────────────────────────
+  mu0    -> theta  [label=' MVN prior']
+  gprior -> gamma  [label=' uniform prior']
+  theta  -> y      [label=<&theta;<SUB>i</SUB> &#8722; &theta;<SUB>j</SUB>>]
+  gamma  -> y      [label=<z<SUB>r</SUB> = (cos, sin)>]
+
+}
+")
+```
+
+**Key parameters**
+
+| Symbol | Level | Role |
+|--------|-------|------|
+| $\boldsymbol{\theta}_i$ | Item | 2D latent coordinates |
+| $\gamma_r$ | Rater | Orientation angle through item space |
+| $\mathbf{z}_r$ | Rater (deterministic) | Unit vector $(\cos\gamma_r, \sin\gamma_r)$ |
+| $y_{rij}$ | Observed | Binary choice (item $i$ chosen over item $j$) |
+
+---
+
+## 2D-DP Model
+
+The 2D-DP model keeps the identical item-space structure but replaces the
+independent uniform prior on $\gamma_r$ with a **Dirichlet process (DP) prior**.
+The DP allows rater orientations to cluster without fixing the number of groups
+in advance.
+
+$$\gamma_r \sim G, \qquad G \sim \operatorname{DP}(\alpha_{\mathrm{DP}},\, G_0),
+\qquad G_0 = \operatorname{Unif}(0,\, \pi/2)$$
+
+```{r dag-2d-dp, fig.width=6.5, fig.height=8}
+grViz("
+digraph model_2d_dp {
+
+  graph [rankdir=TB, fontname=Helvetica, fontsize=12,
+         label='2D-DP Paired-Comparison Model', labelloc=t]
+  node  [fontname=Helvetica, fontsize=11]
+  edge  [fontname=Helvetica, fontsize=10]
+
+  # ── Hyperparameters ────────────────────────────────────────────────────
+  mu0   [label=<&mu;<SUB>0</SUB>, &Sigma;<SUB>0</SUB><BR/>(item prior)>,
+         shape=ellipse, style=filled, fillcolor='#3d3d3d', fontcolor=white]
+  alpha [label=<&alpha;<SUB>DP</SUB><BR/>(concentration)>,
+         shape=ellipse, style=filled, fillcolor='#3d3d3d', fontcolor=white]
+  G0    [label=<G<SUB>0</SUB> = Unif(0, &pi;/2)<BR/>(base distribution)>,
+         shape=ellipse, style=filled, fillcolor='#3d3d3d', fontcolor=white]
+
+  # ── DP random measure (between hyperparameters and rater plate) ────────
+  G [label=<G>, shape=ellipse]
+
+  # ── Item plate ─────────────────────────────────────────────────────────
+  subgraph cluster_items {
+    style=dashed; color=steelblue; penwidth=1.5;
+    label='i = 1, \u2026, J  (items)'; fontcolor=steelblue;
+
+    theta [label=<&theta;<SUB>i</SUB> = (&theta;<SUB>1i</SUB>, &theta;<SUB>2i</SUB>)>,
+           shape=ellipse]
+  }
+
+  # ── Rater plate ────────────────────────────────────────────────────────
+  subgraph cluster_raters {
+    style=dashed; color=darkorange; penwidth=1.5;
+    label='r = 1, \u2026, R  (raters)'; fontcolor=darkorange;
+
+    gamma [label=<&gamma;<SUB>r</SUB>>, shape=ellipse]
+
+    # ── Comparison plate (nested) ──────────────────────────────────────
+    subgraph cluster_pairs {
+      style=dashed; color=gray40; penwidth=1;
+      label='(i, j) pairs'; fontcolor=gray40;
+
+      y [label=<y<SUB>rij</SUB>>,
+         shape=ellipse, style=filled, fillcolor='#cccccc']
+    }
+  }
+
+  # ── Edges ──────────────────────────────────────────────────────────────
+  mu0   -> theta  [label=' MVN prior']
+  alpha -> G
+  G0    -> G
+  G     -> gamma  [label=' DP draw\n(allows clustering)']
+  theta -> y      [label=<&theta;<SUB>i</SUB> &#8722; &theta;<SUB>j</SUB>>]
+  gamma -> y      [label=<z<SUB>r</SUB> = (cos, sin)>]
+
+}
+")
+```
+
+**What the DP prior adds**
+
+The DP prior induces clustering: raters may share the same $\gamma$ value by
+being assigned to the same component of the discrete random measure $G$. The
+number of clusters is not fixed but inferred from the data, governed by
+$\alpha_{\mathrm{DP}}$ (larger $\alpha$ → more clusters expected a priori).
+
+| Symbol | Level | Role |
+|--------|-------|------|
+| $\alpha_{\mathrm{DP}}$ | Hyperparameter | DP concentration |
+| $G_0$ | Hyperparameter | Base distribution for orientations |
+| $G$ | Global | DP random measure (discrete, unknown) |
+| $\gamma_r$ | Rater | Orientation drawn from $G$; may cluster |
+| $\boldsymbol{\theta}_i$, $y_{rij}$ | Item / Observed | Same as 2D model |
+
+---
+
+## Side-by-side structural comparison
+
+The only difference between the two models is the prior on rater orientations.
+Everything below $\gamma_r$ — the projection $\mathbf{z}_r$ and the likelihood
+for $y_{rij}$ — is identical.
+
+| | 2D model | 2D-DP model |
+|---|---|---|
+| Item locations | $\boldsymbol{\theta}_i \sim \text{MVN}(\mu_0, \Sigma_0)$ | same |
+| Rater orientation prior | $\gamma_r \sim \text{Unif}(0, \pi/2)$ | $\gamma_r \sim G,\ G \sim \text{DP}(\alpha_{\text{DP}}, G_0)$ |
+| Likelihood | $\Phi(\mathbf{z}_r^\top(\boldsymbol{\theta}_i - \boldsymbol{\theta}_j))$ | same |
+| Rater clustering | not modeled | inferred from data |

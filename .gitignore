@@ -1,0 +1,12 @@
+# Keep the repository focused on project source files.
+# Hidden local/session files
+.*
+!.gitignore
+
+# RStudio project files
+*.Rproj
+.Rproj.user/
+
+# Generated outputs stay local.
+Out/*
+!Out/.gitkeep

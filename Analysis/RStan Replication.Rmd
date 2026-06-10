@@ -1,0 +1,671 @@
+---
+title: "RStan Replication of 1d Paired Comparison Model"
+author: "Steve Heil"
+date: "`r Sys.Date()`"
+knit: (function(input, ...) { rmarkdown::render(input, output_dir = here::here("Out"), ...) })
+output:
+  html_document:
+    toc: true
+    fig_caption: true
+  pdf_document:
+    toc: true
+editor_options: 
+  markdown: 
+    wrap: 72
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r load-packages, warning=FALSE, message=FALSE}
+library(rstan)
+library(tidyverse)
+library(here)
+
+options(mc.cores = parallel::detectCores())
+rstan_options(auto_write = TRUE)
+```
+
+## Purpose
+
+This document replicates the 1-dimensional and 2-dimensional Bayesian
+paired comparison model originally estimated with
+`MCMCpack::MCMCpaircompare` using RStan with explicitly specified
+priors. The replication serves two purposes:
+
+1.  **Validation of default priors.** MCMCpack uses Normal(0, 4) priors
+    on both item quality parameters ($\theta_i$) and rater
+    discrimination parameters ($\alpha_r$). By fitting the same model in
+    Stan with these priors made explicit, we can verify that the default
+    prior choices do not distort the inferential conclusions about item
+    quality rankings.
+
+2.  **Comparison of samplers.** MCMCpack uses a Metropolis-Hastings (MH)
+    random walk sampler; RStan uses Hamiltonian Monte Carlo (HMC) via
+    the NUTS algorithm. Any systematic differences in posterior
+    uncertainty between the two implementations reflect genuine
+    differences in sampling efficiency.
+
+## Model Specification
+
+The 1d paired comparison model follows the Thurstone-Mosteller framework
+with rater-specific discrimination:
+
+$$P(\text{choose item } j_1 \text{ over } j_2 \mid \alpha_r, \theta_{j_1}, \theta_{j_2}) = \Phi\!\left(\alpha_r\,(\theta_{j_1} - \theta_{j_2})\right)$$
+
+**Parameters:**
+
+- $\theta_i$ — latent quality of item $i$ ($i = 1, \ldots, 16$)
+- $\alpha_r$ — discrimination (sensitivity) of rater $r$
+  ($r = 1, \ldots, 12$)
+
+**Priors matching MCMCpack defaults** (`a = 0`, `A = 0.25` $\Rightarrow$
+Normal(0, $\sigma^2 = 4$)):
+
+$$\theta_i \sim \text{Normal}(0,\, 2), \qquad \alpha_r \sim \text{Normal}(0,\, 2),\; \alpha_r > 0$$
+
+The positivity constraint on $\alpha_r$ resolves a sign-flip
+non-identifiability: the likelihood is unchanged if all $\theta_i$ and
+$\alpha_r$ simultaneously change sign. MCMCpack resolves this implicitly
+by initialising $\alpha = 1$ and remaining in the positive mode
+throughout the chain; the Stan model matches this behaviour explicitly
+via `vector<lower=0>[R] alpha`.
+
+The Stan model code is stored in `Stan/pwc_1d.stan`. The prior scales
+are passed as data (`theta_sd = 2`, `alpha_sd = 2`) so the same Stan
+file can be reused for prior sensitivity checks. A
+`generated quantities` block computes the per-observation
+log-likelihood, enabling LOO-IC computation in future work.
+
+## Data Preparation
+
+```{r load-data}
+load(here::here("Data", "pairDataCDAT.1.Rda"))
+load(here::here("Out", "summary1d.Rdata"))   # MCMCpack posterior summaries for comparison
+load(here::here("Out", "summary2d.Rdata"))   # MCMCpack 2d posterior summaries for comparison
+```
+
+```{r prepare-stan-data}
+# Map character item and rater IDs to contiguous integer indices
+item_ids  <- sort(unique(c(pairDataCDAT$itemj1, pairDataCDAT$itemj2)))
+rater_ids <- sort(unique(pairDataCDAT$rater))
+
+item_index  <- setNames(seq_along(item_ids),  as.character(item_ids))
+rater_index <- setNames(seq_along(rater_ids), as.character(rater_ids))
+
+stan_data <- list(
+  N      = nrow(pairDataCDAT),
+  I      = length(item_ids),
+  R      = length(rater_ids),
+  item1  = item_index[as.character(pairDataCDAT$itemj1)],
+  item2  = item_index[as.character(pairDataCDAT$itemj2)],
+  rater  = rater_index[as.character(pairDataCDAT$rater)],
+  # choice = 1 if item j1 was chosen, 0 if item j2 was chosen
+  choice = as.integer(pairDataCDAT$choice == pairDataCDAT$itemj1),
+  theta_sd = 2,
+  alpha_sd = 2
+)
+
+cat("N =", stan_data$N, "observations |",
+    "I =", stan_data$I, "items |",
+    "R =", stan_data$R, "raters\n")
+cat("Items: ", paste(item_ids,  collapse = ", "), "\n")
+cat("Raters:", paste(rater_ids, collapse = ", "), "\n")
+```
+
+## Model Fitting
+
+```{r fit-stan-1d, message=FALSE, results="hide"}
+if (file.exists(here::here("Out", "stan_fit_1d.rds"))) {
+  stan_fit_1d <- readRDS(here::here("Out", "stan_fit_1d.rds"))
+} else {
+  stan_fit_1d <- stan(
+    file   = here::here("Stan", "pwc_1d.stan"),
+    data   = stan_data,
+    chains = 4,
+    iter   = 3000,
+    warmup = 1000,
+    seed   = 4719,
+    refresh = 500
+  )
+  saveRDS(stan_fit_1d, here::here("Out", "stan_fit_1d.rds"))
+  saveRDS(stan_data,   here::here("Out", "stan_data_1d.rds"))
+}
+```
+
+## Convergence Diagnostics
+
+```{r convergence-stan-1d}
+# Rhat and n_eff for all theta and alpha parameters
+stan_diag <- as.data.frame(
+  summary(stan_fit_1d, pars = c("theta", "alpha"))$summary
+)
+cat("Max Rhat:        ", round(max(stan_diag$Rhat), 4), "\n")
+cat("Min n_eff:       ", round(min(stan_diag$n_eff)), "\n")
+cat("Divergences:     ",
+    sum(get_sampler_params(stan_fit_1d, inc_warmup = FALSE) |>
+          lapply(\(x) x[, "divergent__"]) |>
+          unlist()), "\n")
+```
+
+## Posterior Summaries
+
+```{r posterior-summary-stan-1d}
+print(stan_fit_1d, pars = c("theta", "alpha"),
+      probs = c(0.025, 0.5, 0.975))
+```
+
+## Comparison: RStan vs. MCMCpack Posteriors
+
+```{r comparison-extract}
+# RStan theta posterior medians and 95% CrI
+stan_summary <- as.data.frame(
+  summary(stan_fit_1d, pars = "theta", probs = c(0.025, 0.5, 0.975))$summary
+)
+stan_summary$item <- item_ids
+stan_summary <- stan_summary |>
+  select(item,
+         stan_median = `50%`,
+         stan_lo     = `2.5%`,
+         stan_hi     = `97.5%`,
+         stan_sd     = sd,
+         stan_neff   = n_eff)
+
+# MCMCpack theta posterior medians and 95% CrI
+mcmc_thetas <- summary1d[grep("^theta\\.", rownames(summary1d)), ]
+mcmc_thetas$item <- as.integer(sub("theta\\.", "", rownames(mcmc_thetas)))
+mcmc_thetas <- mcmc_thetas |>
+  select(item,
+         mcmc_median = `50%`,
+         mcmc_lo     = `2.5%`,
+         mcmc_hi     = `97.5%`,
+         mcmc_sd     = SD)
+
+comparison_1d <- merge(stan_summary, mcmc_thetas, by = "item") |>
+  mutate(stan_width = stan_hi - stan_lo,
+         mcmc_width = mcmc_hi - mcmc_lo,
+         width_ratio = stan_width / mcmc_width) |>
+  arrange(mcmc_median)
+```
+
+```{r comparison-correlations}
+r_spearman <- cor(comparison_1d$stan_median, comparison_1d$mcmc_median,
+                  method = "spearman")
+r_pearson  <- cor(comparison_1d$stan_median, comparison_1d$mcmc_median)
+scale_lm   <- lm(stan_median ~ mcmc_median, data = comparison_1d)
+
+cat("Spearman rho (theta medians):      ", round(r_spearman, 3), "\n")
+cat("Pearson r    (theta medians):      ", round(r_pearson,  3), "\n")
+cat("Scale ratio  (RStan / MCMCpack):   ", round(coef(scale_lm)[2], 3), "\n")
+cat("Mean 95% CrI width — MCMCpack:     ", round(mean(comparison_1d$mcmc_width), 3), "\n")
+cat("Mean 95% CrI width — RStan:        ", round(mean(comparison_1d$stan_width), 3), "\n")
+cat("Mean CI width ratio (Stan/MCMCpack):", round(mean(comparison_1d$width_ratio), 2), "\n")
+```
+
+```{r comparison-plot}
+lims_1d <- range(c(comparison_1d$mcmc_lo, comparison_1d$mcmc_hi,
+                   comparison_1d$stan_lo,  comparison_1d$stan_hi))
+
+ggplot(comparison_1d, aes(x = mcmc_median, y = stan_median)) +
+  geom_errorbar(aes(ymin = stan_lo, ymax = stan_hi),
+                width = 0, alpha = 0.3, colour = "steelblue") +
+  geom_errorbarh(aes(xmin = mcmc_lo, xmax = mcmc_hi),
+                 height = 0, alpha = 0.3, colour = "firebrick") +
+  geom_point(size = 3) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", colour = "grey50") +
+  geom_smooth(method = "lm", se = FALSE, linewidth = 0.7, colour = "steelblue") +
+  coord_equal(xlim = lims_1d, ylim = lims_1d) +
+  labs(
+    x        = "MCMCpack theta (posterior median)",
+    y        = "RStan theta (posterior median)",
+    title    = "MCMCpack vs. RStan: 1d item quality estimates",
+    subtitle = paste0("Spearman \u03c1 = ", round(r_spearman, 3),
+                      ", Pearson r = ", round(r_pearson, 3),
+                      "  \u2014  blue CI: RStan, red CI: MCMCpack")
+  )
+```
+
+## Interpretation
+
+The RStan replication yields near-identical item quality rankings to
+MCMCpack (Spearman $\rho =$ `r round(r_spearman, 3)`, Pearson $r =$
+`r round(r_pearson, 3)`). The inferential conclusions about which items
+are judged as higher or lower quality are not sensitive to the choice of
+sampler or to the explicitness of prior specification.
+
+**Scale difference** (RStan thetas $\approx$
+`r round(coef(scale_lm)[2], 1)`$\times$ MCMCpack): expected. Because the
+observable quantity is $\alpha_r(\theta_{j_1} - \theta_{j_2})$, the two
+samplers trade off $\alpha$ scale against $\theta$ scale, arriving at
+different points on the same likelihood ridge. Item rankings are
+unaffected.
+
+**Credible interval width** (RStan $\approx$
+`r round(mean(comparison_1d$width_ratio), 1)`$\times$ wider):
+meaningful. Stan's HMC explores the joint posterior more thoroughly than
+MCMCpack's random-walk Metropolis-Hastings, revealing greater genuine
+uncertainty in the theta estimates. This is a known limitation of MH
+samplers in high-dimensional, correlated parameter spaces and suggests
+MCMCpack's credible intervals are somewhat anti-conservative.
+
+**Implications for the default-prior argument:** the similarity of
+results across samplers with the same priors confirms that the Normal(0,
+4) default priors do not distort item rankings. The prior is weakly
+informative — it regularises the estimates without determining them —
+which supports the epistemological argument that Bayesian estimation
+with these priors is preferable to frequentist fixed effects, even
+without strong domain-specific prior knowledge.
+
+------------------------------------------------------------------------
+
+# 2d Paired Comparison Model Replication
+
+## Model Specification
+
+The 2-dimensional model extends the 1d model by allowing each rater to
+weight two latent quality dimensions according to their individual
+perceptual orientation angle $\gamma_r$:
+
+$$P(\text{choose } j_1 \text{ over } j_2) = \Phi\!\left(\cos(\gamma_r)\,(\theta_{1,j_1} - \theta_{1,j_2}) + \sin(\gamma_r)\,(\theta_{2,j_1} - \theta_{2,j_2})\right)$$
+
+**Parameters:**
+
+- $\theta_{1,i}, \theta_{2,i}$ — item coordinates in 2d latent space
+  ($i = 1, \ldots, 16$)
+- $\gamma_r \in [0, \pi/2]$ — rater perceptual orientation angle
+  ($r = 1, \ldots, 12$)
+
+**Identifiability constraints** (matching `MCMCpack`'s
+`theta.constraints`): two anchor items pin the rotational orientation of
+the latent space.
+
+| Item            | Constraint                     | Interpretation              |
+|------------------|-----------------------------|--------------------------|
+| 5074 (index 11) | $\theta_1 > 0$, $\theta_2 < 0$ | High on dim 1, low on dim 2 |
+| 5495 (index 12) | $\theta_1 < 0$, $\theta_2 > 0$ | Low on dim 1, high on dim 2 |
+
+**Priors:**
+
+$$\theta_{1,i},\, \theta_{2,i} \sim \text{Normal}(0,\, \sigma_\theta) \qquad \gamma_r \sim \text{Uniform}(0,\, \pi/2)$$
+
+The default replication uses $\sigma_\theta = 2$, matching the MCMCpack
+default Normal(0, 4) variance. The constrained anchor parameters use the
+same Normal prior truncated to their respective half-lines. The Stan
+model code is stored in `Stan/pwc_2d.stan`, with the prior scale passed
+as data so that narrower and broader priors can be fit for sensitivity
+analysis.
+
+## Data Preparation
+
+```{r prepare-stan-data-2d}
+# Extend the 1d stan_data with constraint indices
+idx_c1 <- which(item_ids == 5074)   # item 5074 -> index 11
+idx_c2 <- which(item_ids == 5495)   # item 5495 -> index 12
+
+stan_data_2d <- c(
+  stan_data[c("N", "I", "R", "item1", "item2", "rater", "choice")],
+  list(idx_c1 = idx_c1, idx_c2 = idx_c2, theta_sd = 2)
+)
+cat("Constraint indices — idx_c1 (item 5074):", idx_c1,
+    "| idx_c2 (item 5495):", idx_c2, "\n")
+```
+
+## Model Fitting
+
+```{r fit-stan-2d, message=FALSE, results="hide"}
+if (file.exists(here::here("Out", "stan_fit_2d.rds"))) {
+  stan_fit_2d <- readRDS(here::here("Out", "stan_fit_2d.rds"))
+} else {
+  stan_fit_2d <- stan(
+    file    = here::here("Stan", "pwc_2d.stan"),
+    data    = stan_data_2d,
+    chains  = 4,
+    iter    = 3000,
+    warmup  = 1000,
+    seed    = 6183,
+    refresh = 500
+  )
+  saveRDS(stan_fit_2d,  here::here("Out", "stan_fit_2d.rds"))
+  saveRDS(stan_data_2d, here::here("Out", "stan_data_2d.rds"))
+}
+```
+
+## Convergence Diagnostics
+
+```{r convergence-stan-2d}
+stan_diag_2d <- as.data.frame(
+  summary(stan_fit_2d, pars = c("theta1", "theta2", "gamma"))$summary
+)
+cat("Max Rhat:   ", round(max(stan_diag_2d$Rhat), 4), "\n")
+cat("Min n_eff:  ", round(min(stan_diag_2d$n_eff)), "\n")
+cat("Divergences:",
+    sum(unlist(lapply(get_sampler_params(stan_fit_2d, inc_warmup = FALSE),
+                      \(x) x[, "divergent__"]))), "\n")
+```
+
+## Comparison: RStan vs. MCMCpack Posteriors
+
+```{r comparison-extract-2d}
+# RStan theta1 and theta2 posterior medians
+stan_theta1 <- as.data.frame(
+  summary(stan_fit_2d, pars = "theta1",
+          probs = c(0.025, 0.5, 0.975))$summary
+)
+stan_theta2 <- as.data.frame(
+  summary(stan_fit_2d, pars = "theta2",
+          probs = c(0.025, 0.5, 0.975))$summary
+)
+stan_theta1$item <- item_ids
+stan_theta2$item <- item_ids
+
+# RStan gamma posterior medians
+stan_gamma <- as.data.frame(
+  summary(stan_fit_2d, pars = "gamma",
+          probs = c(0.025, 0.5, 0.975))$summary
+)
+stan_gamma$rater <- rater_ids
+
+# MCMCpack counterparts
+mcmc_theta1 <- summary2d[grep("^theta1\\.", rownames(summary2d)), ]
+mcmc_theta2 <- summary2d[grep("^theta2\\.", rownames(summary2d)), ]
+mcmc_gamma  <- summary2d[grep("^gamma\\.",  rownames(summary2d)), ]
+mcmc_theta1$item  <- as.integer(sub("theta1\\.", "", rownames(mcmc_theta1)))
+mcmc_theta2$item  <- as.integer(sub("theta2\\.", "", rownames(mcmc_theta2)))
+mcmc_gamma$rater  <- as.integer(sub("gamma\\.",  "", rownames(mcmc_gamma)))
+
+comp_theta1 <- merge(stan_theta1[, c("item","50%","sd","2.5%","97.5%")],
+                     mcmc_theta1[, c("item","50%","SD","2.5%","97.5%")],
+                     by = "item", suffixes = c("_stan","_mcmc"))
+comp_theta2 <- merge(stan_theta2[, c("item","50%","sd","2.5%","97.5%")],
+                     mcmc_theta2[, c("item","50%","SD","2.5%","97.5%")],
+                     by = "item", suffixes = c("_stan","_mcmc"))
+comp_gamma  <- merge(stan_gamma[, c("rater","50%","sd","2.5%","97.5%")],
+                     mcmc_gamma[, c("rater","50%","SD","2.5%","97.5%")],
+                     by = "rater", suffixes = c("_stan","_mcmc")) |>
+  mutate(stan_width = `97.5%_stan` - `2.5%_stan`,
+         mcmc_width = `97.5%_mcmc` - `2.5%_mcmc`)
+```
+
+```{r comparison-correlations-2d}
+r_theta1 <- cor(comp_theta1$`50%_stan`, comp_theta1$`50%_mcmc`)
+r_theta2 <- cor(comp_theta2$`50%_stan`, comp_theta2$`50%_mcmc`)
+r_gamma  <- cor(comp_gamma$`50%_stan`,  comp_gamma$`50%_mcmc`)
+
+cat("Pearson r — theta1 (Stan vs MCMCpack):", round(r_theta1, 3), "\n")
+cat("Pearson r — theta2 (Stan vs MCMCpack):", round(r_theta2, 3), "\n")
+cat("Pearson r — gamma  (Stan vs MCMCpack):", round(r_gamma,  3), "\n")
+cat("\nMean 95% CrI width ratio (Stan/MCMCpack):\n")
+cat("  theta1:", round(mean((comp_theta1$`97.5%_stan` - comp_theta1$`2.5%_stan`) /
+                            (comp_theta1$`97.5%_mcmc` - comp_theta1$`2.5%_mcmc`)), 2), "\n")
+cat("  theta2:", round(mean((comp_theta2$`97.5%_stan` - comp_theta2$`2.5%_stan`) /
+                            (comp_theta2$`97.5%_mcmc` - comp_theta2$`2.5%_mcmc`)), 2), "\n")
+cat("  gamma: ", round(mean(comp_gamma$stan_width / comp_gamma$mcmc_width), 2), "\n")
+```
+
+```{r comparison-plot-theta-2d}
+comp_plot_df <- bind_rows(
+  comp_theta1 |> mutate(dim      = "Dimension 1 (\u03b81)",
+                        stan_med = `50%_stan`, mcmc_med = `50%_mcmc`,
+                        stan_lo  = `2.5%_stan`,  stan_hi = `97.5%_stan`,
+                        mcmc_lo  = `2.5%_mcmc`,  mcmc_hi = `97.5%_mcmc`),
+  comp_theta2 |> mutate(dim      = "Dimension 2 (\u03b82)",
+                        stan_med = `50%_stan`, mcmc_med = `50%_mcmc`,
+                        stan_lo  = `2.5%_stan`,  stan_hi = `97.5%_stan`,
+                        mcmc_lo  = `2.5%_mcmc`,  mcmc_hi = `97.5%_mcmc`)
+)
+
+# Common limits across both dimensions for direct comparability
+lims_theta2d <- range(c(comp_plot_df$mcmc_lo, comp_plot_df$mcmc_hi,
+                        comp_plot_df$stan_lo,  comp_plot_df$stan_hi))
+
+ggplot(comp_plot_df, aes(x = mcmc_med, y = stan_med)) +
+  geom_errorbar(aes(ymin = stan_lo, ymax = stan_hi),
+                width = 0, alpha = 0.3, colour = "steelblue") +
+  geom_errorbarh(aes(xmin = mcmc_lo, xmax = mcmc_hi),
+                 height = 0, alpha = 0.3, colour = "firebrick") +
+  geom_point(size = 2.5) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", colour = "grey50") +
+  geom_smooth(method = "lm", se = FALSE, linewidth = 0.7, colour = "steelblue") +
+  coord_equal(xlim = lims_theta2d, ylim = lims_theta2d) +
+  facet_wrap(~ dim) +
+  labs(x        = "MCMCpack theta (posterior median)",
+       y        = "RStan theta (posterior median)",
+       title    = "MCMCpack vs. RStan: 2d item coordinates",
+       subtitle = paste0("Pearson r: \u03b81 = ", round(r_theta1, 3),
+                         ", \u03b82 = ", round(r_theta2, 3),
+                         "  \u2014  blue CI: RStan, red CI: MCMCpack"))
+```
+
+```{r comparison-plot-gamma-2d}
+lims_gamma <- range(c(comp_gamma$`2.5%_stan`, comp_gamma$`97.5%_stan`,
+                      comp_gamma$`2.5%_mcmc`, comp_gamma$`97.5%_mcmc`))
+
+ggplot(comp_gamma, aes(x = `50%_mcmc`, y = `50%_stan`, label = rater)) +
+  geom_errorbar(aes(ymin = `2.5%_stan`, ymax = `97.5%_stan`),
+                width = 0, alpha = 0.3, colour = "steelblue") +
+  geom_errorbarh(aes(xmin = `2.5%_mcmc`, xmax = `97.5%_mcmc`),
+                 height = 0, alpha = 0.3, colour = "firebrick") +
+  geom_point(size = 3) +
+  geom_text(nudge_y = 0.04, size = 3) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", colour = "grey50") +
+  coord_equal(xlim = lims_gamma, ylim = lims_gamma) +
+  labs(x        = "MCMCpack gamma (posterior median, radians)",
+       y        = "RStan gamma (posterior median, radians)",
+       title    = "MCMCpack vs. RStan: rater orientation angle (\u03b3)",
+       subtitle = paste0("Pearson r = ", round(r_gamma, 3),
+                         "  \u2014  blue CI: RStan, red CI: MCMCpack"))
+```
+
+## Interpretation
+
+RStan replicates all three sets of 2d parameters with near-perfect
+agreement: Pearson $r =$ `r round(r_theta1, 3)` for $\theta_1$,
+`r round(r_theta2, 3)` for $\theta_2$, and `r round(r_gamma, 3)` for
+$\gamma$. The identifiability constraints — anchoring items 5074 and
+5495 to opposite quadrants of the latent space — are correctly enforced
+in Stan via bounded scalar parameters, and the resulting item
+coordinates are directly comparable across implementations.
+
+**Gamma CIs are substantially narrower relative to the 1d case.** The
+MCMCpack MH sampler explores the bounded $[0, \pi/2]$ gamma space
+efficiently: Stan's gamma CIs are only
+\~`r round(mean(comp_gamma$stan_width / comp_gamma$mcmc_width), 2)`$\times$
+wider than MCMCpack's, compared to \~1.9$\times$ for the 1d theta
+parameters. This suggests that MCMCpack's underestimation of posterior
+uncertainty is concentrated in the joint theta/alpha space rather than
+in the constrained gamma space.
+
+**The rater cluster structure is preserved.** Rater 31 (lowest
+$\gamma \approx 0.09$ radians) appears at the bottom left in both
+implementations; the cluster-2 raters (25–29, 34) cluster in the centre;
+and cluster-3 raters (35–38) fall at the top right. Both implementations
+recover the same substantive finding about rater perceptual
+heterogeneity.
+
+**Combined with the 1d replication**, these results confirm that
+MCMCpack's default priors — Normal(0, 4) on thetas, uniform on gamma —
+do not distort item quality estimates or rater orientation inferences.
+The primary limitation of the MCMCpack implementation is underestimation
+of posterior uncertainty for theta parameters due to the MH sampler's
+less efficient exploration of the joint posterior relative to Stan's
+HMC.
+
+## Prior Sensitivity: 2d Item-Coordinate Scale
+
+Kruschke's (2021) Bayesian Analysis Reporting Guidelines recommend
+checking whether posterior conclusions are sensitive to plausible
+changes in the prior. For this replication, the most direct check is to
+vary the prior scale on the 2d item coordinates while keeping the model,
+identification constraints, likelihood, and rater-orientation prior
+fixed.
+
+The default MCMCpack-matching prior is $\theta_{1,i}, \theta_{2,i}
+\sim \text{Normal}(0, 2)$. The sensitivity fits compare this default
+against a narrower prior, a broader prior, and a separate tuned
+broader-prior run:
+
+- **Narrower:** $\theta_{1,i}, \theta_{2,i} \sim \text{Normal}(0, 1)$
+- **Default:** $\theta_{1,i}, \theta_{2,i} \sim \text{Normal}(0, 2)$
+- **Broader:** $\theta_{1,i}, \theta_{2,i} \sim \text{Normal}(0, 4)$
+- **Broader, tuned HMC:** same prior as the broader fit, with longer
+  warmup/sampling and stricter NUTS settings
+
+```{r fit-stan-2d-prior-sensitivity, message=FALSE, results="hide"}
+fit_2d_prior_sensitivity <- function(theta_sd, seed, suffix = NULL,
+                                     iter = 3000, warmup = 1000,
+                                     control = NULL) {
+  fit_suffix <- if (is.null(suffix)) {
+    paste0("theta_sd_", gsub("\\.", "p", theta_sd))
+  } else {
+    suffix
+  }
+  fit_path <- here::here(
+    "Out",
+    paste0("stan_fit_2d_", fit_suffix, ".rds")
+  )
+
+  if (file.exists(fit_path)) {
+    readRDS(fit_path)
+  } else {
+    fit <- stan(
+      file    = here::here("Stan", "pwc_2d.stan"),
+      data    = modifyList(stan_data_2d, list(theta_sd = theta_sd)),
+      chains  = 4,
+      iter    = iter,
+      warmup  = warmup,
+      seed    = seed,
+      refresh = 500,
+      control = control
+    )
+    saveRDS(fit, fit_path)
+    fit
+  }
+}
+
+stan_fit_2d_theta_sd_1 <- fit_2d_prior_sensitivity(theta_sd = 1, seed = 7101)
+stan_fit_2d_theta_sd_4 <- fit_2d_prior_sensitivity(theta_sd = 4, seed = 7104)
+stan_fit_2d_theta_sd_4_tuned <- fit_2d_prior_sensitivity(
+  theta_sd = 4,
+  seed = 7204,
+  suffix = "theta_sd_4_tuned",
+  iter = 6000,
+  warmup = 3000,
+  control = list(adapt_delta = 0.99, max_treedepth = 15)
+)
+```
+
+```{r summarize-2d-prior-sensitivity}
+summarize_2d_prior_fit <- function(fit, label, theta_sd, max_draws = 1000) {
+  draws <- rstan::extract(fit, pars = c("theta1", "theta2", "gamma"))
+  n_draws <- dim(draws$theta1)[1]
+  draw_ids <- seq_len(min(n_draws, max_draws))
+
+  choice_prob <- vapply(draw_ids, function(d) {
+    diff1 <- draws$theta1[d, stan_data_2d$item1] -
+      draws$theta1[d, stan_data_2d$item2]
+    diff2 <- draws$theta2[d, stan_data_2d$item1] -
+      draws$theta2[d, stan_data_2d$item2]
+    eta <- cos(draws$gamma[d, stan_data_2d$rater]) * diff1 +
+      sin(draws$gamma[d, stan_data_2d$rater]) * diff2
+    p_item1 <- pnorm(eta)
+    ifelse(stan_data_2d$choice == 1, p_item1, 1 - p_item1)
+  }, numeric(stan_data_2d$N))
+
+  row_level_prob <- colMeans(choice_prob)
+
+  theta1_med <- apply(draws$theta1, 2, median)
+  theta2_med <- apply(draws$theta2, 2, median)
+  gamma_med  <- apply(draws$gamma,  2, median)
+
+  diag <- as.data.frame(
+    summary(fit, pars = c("theta1", "theta2", "gamma"))$summary
+  )
+
+  tibble(
+    Prior = label,
+    `theta prior SD` = theta_sd,
+    `Pr(observed choice)` = median(row_level_prob),
+    `Pr(observed choice) IQR` = paste0(
+      scales::percent(quantile(row_level_prob, 0.25), accuracy = 0.1),
+      "-",
+      scales::percent(quantile(row_level_prob, 0.75), accuracy = 0.1)
+    ),
+    `theta1 r vs default` = cor(theta1_med, default_theta1_med),
+    `theta2 r vs default` = cor(theta2_med, default_theta2_med),
+    `gamma r vs default` = cor(gamma_med, default_gamma_med),
+    `max Rhat` = max(diag$Rhat),
+    `min n_eff` = min(diag$n_eff),
+    Divergences = sum(unlist(lapply(
+      get_sampler_params(fit, inc_warmup = FALSE),
+      \(x) x[, "divergent__"]
+    )))
+  )
+}
+
+default_draws <- rstan::extract(stan_fit_2d, pars = c("theta1", "theta2", "gamma"))
+default_theta1_med <- apply(default_draws$theta1, 2, median)
+default_theta2_med <- apply(default_draws$theta2, 2, median)
+default_gamma_med  <- apply(default_draws$gamma,  2, median)
+
+prior_sensitivity_2d <- bind_rows(
+  summarize_2d_prior_fit(stan_fit_2d_theta_sd_1, "Narrower", 1),
+  summarize_2d_prior_fit(stan_fit_2d,            "Default",  2),
+  summarize_2d_prior_fit(stan_fit_2d_theta_sd_4, "Broader",  4),
+  summarize_2d_prior_fit(stan_fit_2d_theta_sd_4_tuned, "Broader tuned", 4)
+) |>
+  mutate(
+    `Pr(observed choice)` = scales::percent(`Pr(observed choice)`, accuracy = 0.1),
+    across(c(`theta1 r vs default`, `theta2 r vs default`,
+             `gamma r vs default`, `max Rhat`), \(x) round(x, 3)),
+    `min n_eff` = round(`min n_eff`)
+  )
+
+write_csv(prior_sensitivity_2d, here::here("Out", "prior_sensitivity_2d.csv"))
+
+prior_sensitivity_2d |>
+  knitr::kable(align = "lrllrrrrrr")
+```
+
+The quantity `Pr(observed choice)` is the posterior median probability
+assigned to the choice that was actually observed in each comparison,
+averaged across comparison rows. It is not a new decision rule; it is a
+compact posterior predictive summary for checking whether the focal 2d
+conclusion changes under plausible prior scales.
+
+```{r interpret-2d-prior-sensitivity, results="asis"}
+default_prob <- prior_sensitivity_2d |>
+  filter(Prior == "Default") |>
+  pull(`Pr(observed choice)`)
+narrow_prob <- prior_sensitivity_2d |>
+  filter(Prior == "Narrower") |>
+  pull(`Pr(observed choice)`)
+broad_prob <- prior_sensitivity_2d |>
+  filter(Prior == "Broader") |>
+  pull(`Pr(observed choice)`)
+tuned_broad_prob <- prior_sensitivity_2d |>
+  filter(Prior == "Broader tuned") |>
+  pull(`Pr(observed choice)`)
+
+cat(
+  "For reporting, the key sensitivity statement is: the focal 2d ",
+  "posterior predictive summary was ", default_prob,
+  " under the default prior, compared with ", narrow_prob,
+  " under the narrower prior, ", broad_prob,
+  " under the broader prior, and ", tuned_broad_prob,
+  " under the tuned broader-prior run. Interpret the diagnostics first, ",
+  "then the item-coordinate and gamma correlations with the default fit ",
+  "as evidence about whether the ",
+  "substantive latent-space interpretation changes materially.",
+  sep = ""
+)
+```
+
+## References
+
+Bürkner, P.-C. (2017). brms: An R package for Bayesian multilevel models
+using Stan. *Journal of Statistical Software*, *80*(1), 1–28.
+<https://doi.org/10.18637/jss.v080.i01>
+
+Stan Development Team. (2024). *RStan: The R interface to Stan*.
+<https://mc-stan.org>

@@ -1,0 +1,654 @@
+---
+title: "Selected Raters Models"
+author: "Steve Heil"
+date: "`r Sys.Date()`"
+knit: (function(input, ...) { rmarkdown::render(input, output_dir = here::here("Out"), ...) })
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r, warning=FALSE, message=FALSE}
+library(MCMCpack)
+library(bayesplot)
+library(coda)
+library(ggplot2)
+library(tidyverse)
+library(bayestestR)
+```
+
+Load the same canonical paired-comparison data used in the full-pool analysis
+
+```{r}
+load(here::here("Data", "pairDataCDAT.Rda"))
+pairDataCDAT <- as.data.frame(pairDataCDAT)
+
+lookup <- c("60" = 1121, "61" = 1154, "62" = 1222, "63" = 1637,
+            "64" = 1995, "65" = 3369, "66" = 4004, "67" = 4209,
+            "68" = 4268, "69" = 4841, "70" = 5074, "71" = 5495,
+            "72" = 5710, "73" = 8294, "74" = 8980, "75" = 9899)
+
+pairDataCDAT$itemj1 <- lookup[as.character(pairDataCDAT$itemj1)]
+pairDataCDAT$itemj2 <- lookup[as.character(pairDataCDAT$itemj2)]
+pairDataCDAT$choice <- lookup[as.character(pairDataCDAT$choice)]
+```
+
+Filter to include only the middle cluster of raters and set up parameters for model function
+
+```{r}
+best_raters <- c(25,26,27,29,34)
+n_chains <- 3
+pairDataCDAT_select <- pairDataCDAT[pairDataCDAT$rater %in% best_raters, ]
+set.seed(1234)
+```
+
+Re-shape the gamma start values for 2d model with only 5 raters
+
+```{r}
+I_select <- length(best_raters)
+gamma_start_select <- runif(I_select, pi/4-.4, pi/4+.4) 
+```
+
+# MCMC 1d model
+
+```{r}
+seeds <- c(0202, 8018, 1304) # Set seeds for each chain
+chains1d_select <- vector("list", n_chains)
+
+for (i in 1:n_chains) {
+  chains1d_select[[i]] <- MCMCpaircompare(
+    pairDataCDAT_select,
+    verbose=10000,      # Prints status updates every __ iterations.
+    burnin=500,       # Discards the first __ samples to stabilize.
+    mcmc=50000,         # Runs __ iterations for estimation.
+    thin=20,           # Keeps every __th sample to reduce autocorrelation.
+    seed=seeds[i],     # Ensures reproducibility of results.
+    alpha.fixed=FALSE,
+    alpha.start=1,
+    a=0,               # The default prio mean of alpha is 0
+    A=.25,             # The default prior precision is 0.25 (variance of 4)
+    store.theta=TRUE,  # Saves item-specfic draws.
+    store.alpha=TRUE,  # Saves both rater-specific draws.
+    tune=.3,           # Sets the tuning parameter for the Metropolis-Hastings step.
+    procrustes=FALSE   # Disables Procrustes alignment
+    )
+}
+
+# Apply the mcmc() function to each chain and combine into one mcmc.list
+mcmc_list1d_select <- mcmc.list(lapply(chains1d_select, mcmc)) 
+
+# Save object
+save(mcmc_list1d_select, file = here::here("Out", "mcmc_list1d_select.Rdata"))
+
+# Create a list of parameters for each type of parameter
+thetas <- grep("^theta", colnames(mcmc_list1d_select[[1]]), value = TRUE)
+alphas <- grep("^alpha", colnames(mcmc_list1d_select[[1]]), value = TRUE)
+```
+
+## Check convergence
+
+```{r}
+gelman_diag_1d_select <- gelman.diag(mcmc_list1d_select)
+max_rhat_1d_select <- max(gelman_diag_1d_select$psrf[, "Point est."])
+gelman_diag_1d_select
+```
+
+## Summarize the model
+
+```{r}
+summary1d_select <- round(
+  cbind(
+    as.data.frame(summary(mcmc_list1d_select)$statistics),
+    as.data.frame(summary(mcmc_list1d_select)$quantiles)
+  ), 3) 
+summary1d_select$Model <- "1d"
+save(summary1d_select, file = here::here("Out", "summary1d_select.Rdata"))
+summary1d_select
+```
+
+# MCMC 2d
+
+```{r}
+seeds <- c(1304, 2406, 7916) # Set seeds for each chain
+chains2d_select <- vector("list", n_chains)
+theta_start2d <- matrix(0, 16, 2) # 16 scripts, two dimensions
+
+theta_start2d[11,1] <- 1   ## script 5074 is interpreted as having high creative elaboration
+theta_start2d[11,2] <- -1  ## script 5074 is interpreted as having low conventional representation
+theta_start2d[12,1] <- -1  ## script 5495 is interpreted as having low creative elaboration
+theta_start2d[12,2] <- 1   ## script 5495 is interpreted as having high conventional representation
+
+for (i in 1:n_chains) {
+  chains2d_select[[i]] <- MCMCpaircompare2d(
+    pairDataCDAT_select,
+    theta.constraints=list(
+      '5074' = list(1, "+"),  
+      '5074' = list(2, "-"),
+      '5495' = list(1, "-"), 
+      '5495' = list(2, "+")   
+      ),  
+    verbose=10000,         # Prints status updates every __ iterations.
+    burnin=200,      # Discards the first __ samples to stabilize.
+    mcmc=20000,        # Runs __ iterations for estimation.
+    thin=20,          # Keeps every __th sample to reduce autocorrelation.
+    seed=seeds[i],        # Ensures reproducibility of results.
+    gamma.start=gamma_start_select, # Uses the initialized respondent perception values.
+    theta.start=theta_start2d,
+    store.theta=TRUE,  # Saves item-specfic draws.
+    store.gamma=TRUE,  # Saves both rater-specific draws.
+    tune=.25,           # Sets the tuning parameter for the Metropolis-Hastings step.
+    procrustes=FALSE   # Disables Procrustes alignment
+    )
+}
+
+# Apply the mcmc() function to each chain and combine into one mcmc.list
+mcmc_list2d_select <- mcmc.list(lapply(chains2d_select, mcmc)) 
+
+#Save object
+save(mcmc_list2d_select, file = here::here("Out", "mcmc_list2d_select.Rdata"))
+
+# Create a list of parameters for each type of parameter
+# Create a list of theta parameter column names (2d model has no alpha parameters)
+thetas <- grep("^theta", colnames(mcmc_list2d_select[[1]]), value = TRUE)
+```
+
+## Check model convergence
+
+```{r}
+# For 2D model
+gelman_diag_2d_select <- gelman.diag(mcmc_list2d_select)
+max_rhat_2d_select <- max(gelman_diag_2d_select$psrf[, "Point est."])
+
+gelman_diag_2d_select
+```
+
+## Summary of MCMC 2d
+
+View a summary of the 2d model parameter posterior distributions
+
+```{r}
+summary2d_select <- round(
+  cbind(
+    as.data.frame(summary(mcmc_list2d_select)$statistics),
+    as.data.frame(summary(mcmc_list2d_select)$quantiles)
+  ), 3)
+summary2d_select$Model <- "2d"
+
+save(summary2d_select, file = here::here("Out", "summary2d_select.Rdata"))
+summary2d_select
+```
+
+Next simulate data sets for the 2d with clusters
+
+```{r}
+simulate_pp_data_mcmclist2d <- function(mcmc_list, pair_data) {
+  # Combine chains into one matrix
+  all_samples <- do.call(rbind, mcmc_list)
+  n_obs <- nrow(pair_data)
+  n_rep = 200
+  sim_choices <- matrix(NA, nrow = n_rep, ncol = n_obs)
+  
+  # Identify column names for theta1, theta2, gamma
+  theta1_names <- grep("^theta1\\.", colnames(all_samples), value = TRUE)
+  theta2_names <- grep("^theta2\\.", colnames(all_samples), value = TRUE)
+  gamma_names  <- grep("^gamma\\.", colnames(all_samples), value = TRUE)
+
+  for (r in 1:n_rep) {                     # Row by row iteration
+    s <- sample(1:nrow(all_samples), 1)    # Draw from any chain
+    theta1 <- all_samples[s, theta1_names] # Draw one value for theta1
+    theta2 <- all_samples[s, theta2_names] # Draw one value for theta2
+    gamma  <- all_samples[s, gamma_names]  # Draw one value for gamma
+
+    for (i in 1:n_obs) {                        # Column by column iteration
+      j1 <- as.character(pair_data$itemj1[i])   # Locate the first item number for that row from the observed
+      j2 <- as.character(pair_data$itemj2[i])   # Locate the second item number for that row from the observed
+      rater <- as.character(pair_data$rater[i]) # Locate the rater for that row from the observed
+      # Find the model-implied diff between sampled theta1 of 2 items
+      diff1 <- theta1[paste0("theta1.", j1)] - theta1[paste0("theta1.", j2)] 
+      # Find the model-implied diff between sampled theta2 of 2 items
+      diff2 <- theta2[paste0("theta2.", j1)] - theta2[paste0("theta2.", j2)] 
+      g <- gamma[paste0("gamma.", rater)]       # Find the model-implied sampled gamma of the rater
+      # eta will be the input to the probit link function
+      # cos() & sin() assume angles are in radians as they are
+      zi1 <- cos(g) 
+      zi2 <- sin(g)
+      # Add thetas in proportion to sine or cosine of gamma, representing how much more favorable j1 is than j2
+      eta <- zi1 * diff1 + zi2 * diff2 
+      # If eta is negative, then j2 is preferrable. If close to 0, then it's a toss-up.
+      p <- pnorm(eta) # transform eta using the probit link to the probability j1 is chosen over j2.
+      # If p is <.5 preference for j2, p = .5 no preference, p > .5 preference for j1.
+      # Generate 1 draw of 0 or 1 based on p, and add it to the sim_choices matrix
+      sim_choices[r, i] <- rbinom(n = 1, size = 1, p) 
+    }
+  }
+  # return a set of binary choices where 1 is a choice of j1 and 0 is a choice of j2
+  return(sim_choices) 
+} 
+```
+
+```{r}
+sim_2d_select <- simulate_pp_data_mcmclist2d(mcmc_list2d_select, pairDataCDAT_select)
+```
+
+Convert observed item ID choices to 1/0 for comparison to simulated data. If itemj1 is chosen, then 1, if j2 is chosen, then 0.
+
+```{r}
+#If choice is first item, 1, if choice is second item, 0
+observed_binary_select <- ifelse(pairDataCDAT_select$choice == pairDataCDAT_select$itemj1, 1,
+                          ifelse(pairDataCDAT_select$choice == pairDataCDAT_select$itemj2, 0, NA))
+```
+
+# Model checking with ppp and simulated correct proportion
+
+## 2d PPP
+
+```{r}
+compute_ppp_proportion <- function(observed_choices, sim_choices_matrix) {
+  obs_prop <- mean(observed_choices)
+  
+  # The mean of the row is the proportion of same choice for that simulated data set
+  sim_prop <- rowMeans(sim_choices_matrix) 
+  sim_correct <- rowMeans(sim_choices_matrix == matrix(observed_choices,
+                                                       nrow = nrow(sim_choices_matrix), 
+                                                       ncol = length(observed_choices), 
+                                                       byrow = TRUE))
+  
+  # Posterior predictive p-value
+  ppp <- mean(sim_prop >= obs_prop)
+  
+  list(
+    observed = obs_prop,
+    simulated = sim_prop,
+    simulated_correct = sim_correct,
+    ppp = ppp
+  )
+}
+```
+
+```{r}
+ppp2d_select <- compute_ppp_proportion(observed_binary_select, sim_2d_select)
+ppp2d_select
+```
+
+```{r}
+summary(ppp2d_select$simulated_correct)
+ci(ppp2d_select$simulated_correct)
+
+save(ppp2d_select, file = here::here("Out", "ppp2d_select.Rdata"))library(tidyverse)
+library(ggplot2)
+library(ggrepel)
+library(patchwork)
+library(here)
+library(bayesplot)
+library(MCMCpack)
+library(coda)
+library(bayestestR)
+select <- dplyr::select
+filter <- dplyr::filter# Helper: summarise simulated_correct to mean, median, and 95% CrI
+summarise_correct <- function(ppp_obj) {
+  x   <- ppp_obj$simulated_correct
+  cri <- bayestestR::ci(x, ci = 0.95)
+  list(mean = mean(x), median = median(x),
+       lo95 = cri$CI_low, hi95 = cri$CI_high)
+}
+
+fmt_cri <- function(s) {
+  sprintf("%.1f%% [%.1f%%, %.1f%%]",
+          s$median * 100, s$lo95 * 100, s$hi95 * 100)
+}
+
+cr1d     <- summarise_correct(ppp1d)
+cr2d     <- summarise_correct(ppp2d)
+cr2dDP   <- summarise_correct(ppp2dDP)
+cr1d_sel <- summarise_correct(ppp1d_select)
+cr2d_sel <- summarise_correct(ppp2d_select)
+
+# Row-level posterior predictive correct-choice summaries from 200 draws.
+correct_rates <- data.frame(
+  Model          = factor(c("1D", "2D", "2D-DP"), levels = c("1D", "2D", "2D-DP")),
+  Mean_Correct   = c(cr1d$mean,   cr2d$mean,   cr2dDP$mean),
+  Median_Correct = c(cr1d$median, cr2d$median, cr2dDP$median),
+  Lo95_Correct   = c(cr1d$lo95,   cr2d$lo95,   cr2dDP$lo95),
+  Hi95_Correct   = c(cr1d$hi95,   cr2d$hi95,   cr2dDP$hi95),
+  Correct_CrI    = c(fmt_cri(cr1d), fmt_cri(cr2d), fmt_cri(cr2dDP))
+)
+
+selected_correct_rates <- data.frame(
+  Model    = factor(c("1D", "2D"), levels = c("1D", "2D")),
+  Full     = c(fmt_cri(cr1d), fmt_cri(cr2d)),
+  Selected = c(fmt_cri(cr1d_sel), fmt_cri(cr2d_sel)),
+  Change   = c(
+    sprintf("%+.1f median points", (cr1d_sel$median - cr1d$median) * 100),
+    sprintf("%+.1f median points", (cr2d_sel$median - cr2d$median) * 100)
+  )
+)
+```
+
+Run the function for 1d model \## 1d PPP
+
+```{r}
+simulate_pp_data_mcmclist1d <- function(mcmc_list, pair_data) {
+  # Combine chains into one matrix
+  all_samples <- do.call(rbind, mcmc_list)
+  n_obs <- nrow(pair_data)
+  n_rep = 200
+  sim_choices <- matrix(NA, nrow = n_rep, ncol = n_obs)
+  
+  # Identify column names for theta1, theta2, gamma
+  theta_names <- grep("^theta\\.", colnames(all_samples), value = TRUE)
+  alpha_names  <- grep("^alpha\\.", colnames(all_samples), value = TRUE)
+  
+  for (r in 1:n_rep) {
+    s <- sample(1:nrow(all_samples), 1)  # Select one draw from any chain in combined samples
+    theta <- all_samples[s, theta_names] # Draw one value for theta
+    alpha  <- all_samples[s, alpha_names] # Draw one value for alpha
+
+    for (i in 1:n_obs) {
+      j1 <- as.character(pair_data$itemj1[i])
+      j2 <- as.character(pair_data$itemj2[i])
+      rater <- as.character(pair_data$rater[i])
+
+      # Safely extract theta/gamma values using column names
+
+      diff <- theta[paste0("theta.", j1)] - theta[paste0("theta.", j2)]
+      a <- alpha[paste0("alpha.", rater)]
+
+      eta <- a * diff # Add thetas
+      p <- pnorm(eta) # probit link is a normal distribution
+      sim_choices[r, i] <- rbinom(1, 1, p)
+    }
+  }
+  return(sim_choices)
+}
+```
+
+```{r}
+sim_1d_select <- simulate_pp_data_mcmclist1d(mcmc_list1d_select, pairDataCDAT_select)
+```
+
+Compute Posterior Predictive P-value (PPP) for 1d model
+
+```{r}
+ppp1d_select <- compute_ppp_proportion(observed_binary_select, sim_1d_select)
+ppp1d_select
+```
+
+```{r}
+summary(ppp1d_select$simulated_correct)
+ci(ppp1d_select$simulated_correct)
+
+save(ppp1d_select, file = here::here("Out", "ppp1d_select.Rdata"))
+```
+
+Interpretation: The one-dimensional model matches the predictiveness of the 2-dimensional model when using only the five middle-gamma raters comparisons. \# DIC
+
+```{r}
+computeDbar2d <- function(mcmc_matrix, pair_data, theta1_ids, theta2_ids, gamma_ids) {
+  # Extract item and judge IDs
+  itemj1 <- as.character(pair_data$itemj1)
+  itemj2 <- as.character(pair_data$itemj2)
+  choice <- pair_data$choice
+  rater  <- as.character(pair_data$rater)
+  
+  S <- nrow(mcmc_matrix)
+  N <- nrow(pair_data)
+  deviance_vec <- numeric(S)
+  
+  for (s in 1:S) {
+    # Extract current parameter values
+    theta1 <- setNames(mcmc_matrix[s, theta1_ids], sub("theta1\\.", "", theta1_ids))
+    theta2 <- setNames(mcmc_matrix[s, theta2_ids], sub("theta2\\.", "", theta2_ids))
+    gamma  <- setNames(mcmc_matrix[s, gamma_ids],  sub("gamma\\.", "", gamma_ids))
+    
+    eta <- numeric(N)
+    for (n in 1:N) {
+      j1 <- itemj1[n]
+      j2 <- itemj2[n]
+      r  <- rater[n]
+      
+      g <- gamma[r]
+      if (is.na(g)) g <- mean(gamma, na.rm = TRUE)
+      
+      diff1 <- theta1[j1] - theta1[j2]
+      diff2 <- theta2[j1] - theta2[j2]
+      eta[n] <- cos(g) * diff1 + sin(g) * diff2
+    }
+    
+    p <- pnorm(eta)
+    p <- pmin(pmax(p, 1e-10), 1 - 1e-10)  # avoid log(0)
+    
+    is_j1_chosen <- as.integer(choice == pair_data$itemj1)
+    loglik <- dbinom(is_j1_chosen, size = 1, prob = p, log = TRUE) # Compute log-probability of the observed binary outcome
+    deviance_vec[s] <- -2 * sum(loglik)
+  }
+  
+  mean(deviance_vec)
+}
+```
+
+```{r}
+computeDevianceAtPosteriorMean2d <- function(mcmc_matrix, pair_data, theta1_ids, theta2_ids, gamma_ids) {
+  # Compute posterior means
+  theta1_mean <- setNames(colMeans(mcmc_matrix[, theta1_ids]), sub("theta1\\.", "", theta1_ids))
+  theta2_mean <- setNames(colMeans(mcmc_matrix[, theta2_ids]), sub("theta2\\.", "", theta2_ids))
+  gamma_mean  <- setNames(colMeans(mcmc_matrix[, gamma_ids]),  sub("gamma\\.",  "", gamma_ids))
+  
+  itemj1 <- as.character(pair_data$itemj1)
+  itemj2 <- as.character(pair_data$itemj2)
+  choice <- pair_data$choice
+  rater  <- as.character(pair_data$rater)
+  
+  N <- nrow(pair_data)
+  eta <- numeric(N)
+  
+  for (n in 1:N) {
+    j1 <- itemj1[n]
+    j2 <- itemj2[n]
+    r  <- rater[n]
+    
+    g <- gamma_mean[r]
+    if (is.na(g)) g <- mean(gamma_mean, na.rm = TRUE)
+    
+    diff1 <- theta1_mean[j1] - theta1_mean[j2]
+    diff2 <- theta2_mean[j1] - theta2_mean[j2]
+    eta[n] <- cos(g) * diff1 + sin(g) * diff2
+  }
+  
+  p <- pnorm(eta)
+  p <- pmin(pmax(p, 1e-10), 1 - 1e-10)
+  
+  is_j1_chosen <- as.integer(choice == pair_data$itemj1)
+  loglik <- dbinom(is_j1_chosen, size = 1, prob = p, log = TRUE)
+  
+  D_at_mean <- -2 * sum(loglik)
+  return(D_at_mean)
+}
+```
+
+## 2d model
+
+```{r}
+mcmc_matrix_select <- do.call(rbind, mcmc_list2d_select)  # combine all chains
+theta1_ids <- grep("^theta1\\.", colnames(mcmc_matrix_select), value = TRUE)
+theta2_ids <- grep("^theta2\\.", colnames(mcmc_matrix_select), value = TRUE)
+gamma_ids  <- grep("^gamma\\.",  colnames(mcmc_matrix_select), value = TRUE)
+
+D_bar2d_select <- computeDbar2d(mcmc_matrix_select, pairDataCDAT_select, theta1_ids, theta2_ids, gamma_ids)
+
+D_mean2d_select <- computeDevianceAtPosteriorMean2d(mcmc_matrix_select, pairDataCDAT_select, theta1_ids, theta2_ids, gamma_ids)
+
+p_D2d_select <- D_bar2d_select - D_mean2d_select
+DIC2d_select <- D_bar2d_select + p_D2d_select
+print(DIC2d_select)
+```
+
+## 1d DIC
+
+```{r}
+computeDbar1d <- function(mcmc_matrix, pair_data, theta_ids, alpha_ids) {
+  # Extract item and judge IDs
+  itemj1 <- as.character(pair_data$itemj1)
+  itemj2 <- as.character(pair_data$itemj2)
+  choice <- pair_data$choice
+  rater  <- as.character(pair_data$rater)
+  
+  S <- nrow(mcmc_matrix)
+  N <- nrow(pair_data)
+  deviance_vec <- numeric(S)
+  
+  for (s in 1:S) {
+    # Extract current parameter values
+    theta <- setNames(mcmc_matrix[s, theta_ids], sub("theta\\.", "", theta_ids))
+    alpha <- setNames(mcmc_matrix[s, alpha_ids], sub("alpha\\.", "", alpha_ids))
+    
+    eta <- numeric(N)
+    for (n in 1:N) {
+      j1 <- itemj1[n]
+      j2 <- itemj2[n]
+      r  <- rater[n]
+      
+      a <- alpha[r]
+      if (is.na(a)) a <- mean(alpha, na.rm = TRUE)
+      
+      diff <- theta[j2] - theta[j1]
+      eta[n] <- a * diff
+    }
+    
+    p <- pnorm(eta)
+    p <- pmin(pmax(p, 1e-10), 1 - 1e-10)  # avoid log(0)
+    
+    is_j2_chosen <- choice == pair_data$itemj2
+    loglik <- dbinom(is_j2_chosen, size = 1, prob = p, log = TRUE)
+    deviance_vec[s] <- -2 * sum(loglik)
+  }
+  
+  mean(deviance_vec)
+}
+```
+
+```{r}
+computeDevianceAtPosteriorMean1d <- function(mcmc_matrix, pair_data, theta_ids, alpha_ids) {
+  # Compute posterior means
+  theta_mean <- setNames(colMeans(mcmc_matrix[, theta_ids]), sub("theta\\.", "", theta_ids))
+  alpha_mean  <- setNames(colMeans(mcmc_matrix[, alpha_ids]),  sub("alpha\\.",  "", alpha_ids))
+  
+  itemj1 <- as.character(pair_data$itemj1)
+  itemj2 <- as.character(pair_data$itemj2)
+  choice <- pair_data$choice
+  rater  <- as.character(pair_data$rater)
+  
+  N <- nrow(pair_data)
+  eta <- numeric(N)
+  
+  for (n in 1:N) {
+    j1 <- itemj1[n]
+    j2 <- itemj2[n]
+    r  <- rater[n]
+    
+    a <- alpha_mean[r]
+    if (is.na(a)) a <- mean(alpha_mean, na.rm = TRUE)
+    
+    diff <- theta_mean[j2] - theta_mean[j1]
+    eta[n] <- a * diff
+  }
+  
+  p <- pnorm(eta)
+  p <- pmin(pmax(p, 1e-10), 1 - 1e-10)
+  
+  is_j2_chosen <- choice == pair_data$itemj2
+  loglik <- dbinom(is_j2_chosen, size = 1, prob = p, log = TRUE)
+  
+  D_at_mean <- -2 * sum(loglik)
+  return(D_at_mean)
+}
+```
+
+```{r}
+mcmc_matrix_select <- do.call(rbind, mcmc_list1d_select)  # combine all chains
+theta_ids <- grep("^theta\\.", colnames(mcmc_matrix_select), value = TRUE)
+alpha_ids  <- grep("^alpha\\.",  colnames(mcmc_matrix_select), value = TRUE)
+
+D_bar1d_select <- computeDbar1d(mcmc_matrix_select, pairDataCDAT_select, theta_ids, alpha_ids)
+D_mean1d_select <- computeDevianceAtPosteriorMean1d(mcmc_matrix_select, pairDataCDAT_select, theta_ids, alpha_ids)
+
+p_D1d_select <- D_bar1d_select - D_mean1d_select
+DIC1d_select <- D_bar1d_select + p_D1d_select
+print(DIC1d_select)
+```
+
+Interpretation: No question that the one-dimensional model fits better than the two0dimensional model when the raters all share the same perceptual orientation. Also the 1D model is much improved in predictiveness when just the five best raters are included. This shows that having raters with differing perceptual orientations is a problem when considering only one dimension, but disappears when modeling both dimensions. Could there be more dimensions that would yet increase predictiveness? Also check to see that the posterior distributions of theta more precise? Check out the interquartile range of the 1d_select and the 1_d to compare.
+
+```{r}
+load(here::here("Out", "summary1d.Rdata"))
+summary1d_thetas <- summary1d[1:16,]
+summary1d_thetas
+```
+
+```{r}
+summary1d_select_thetas <- summary1d_select[1:16,]
+summary1d_select_thetas$Model <- "1d Select"
+summary1d_select_thetas
+```
+
+```{r}
+library(ggplot2)
+
+# Assuming these are matched and in the same order
+df_compare <- data.frame(
+  item  = rownames(summary1d_select_thetas),
+  median1 = summary1d_thetas$`50%`[1:nrow(summary1d_select_thetas)],
+  median2 = summary1d_select_thetas$`50%`,
+  CI1 = summary1d_thetas$`97.5%` - summary1d_thetas$`2.5%`,
+  CI2 = summary1d_select_thetas$`97.5%` - summary1d_select_thetas$`2.5%`
+)
+
+cor(df_compare$median1, df_compare$median2)
+cor(df_compare$CI1, df_compare$CI2)
+
+df_compare$diff <- df_compare$median1 - df_compare$median2
+df_compare$avg <- (df_compare$median1 + df_compare$median2) / 2
+
+ggplot(df_compare, aes(x = avg, y = diff)) +
+  geom_point() +
+  geom_hline(yintercept = mean(df_compare$diff), linetype = "dashed") +
+  geom_hline(yintercept = mean(df_compare$diff) + 1.96 * sd(df_compare$diff), color = "red") +
+  geom_hline(yintercept = mean(df_compare$diff) - 1.96 * sd(df_compare$diff), color = "red") +
+  labs(x = "Average Theta", y = "Difference in Theta", title = "Bland-Altman Plot")
+
+```
+
+```{r}
+t.test(df_compare$median1, df_compare$median2, paired = TRUE)
+```
+
+The distribution of posterior medians are not significantly different.
+
+```{r}
+
+t.test(df_compare$CI1, df_compare$CI2, paired = TRUE)
+```
+
+There is a significant difference in the credible intervals of the two models.
+
+```{r}
+ggplot(df_compare, aes(x = median1, y = median2)) +
+  geom_point() +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "blue") +
+  labs(x = "Full Model Theta", y = "Select Raters Theta", title = "Theta Comparison")
+
+```
+
+```{r}
+ggplot(df_compare, aes(x = CI1, y = CI2)) +
+  geom_point() +
+  labs(x = "Full Model Theta CI", y = "Select Raters Theta CI", title = "Theta Comparison")
+```
+
+```{r}
+ci_reg <- lm(CI2 ~ CI1, data = df_compare)
+summary(ci_reg)
+```
+
+CIs are significantly but slightly smaller for the selected judges in the center of the range of gamma distributions.

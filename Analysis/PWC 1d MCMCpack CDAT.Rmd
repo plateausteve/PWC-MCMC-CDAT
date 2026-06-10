@@ -1,0 +1,122 @@
+---
+title: "PWC 1-Dimensional Model CDAT"
+author: "Steve Heil"
+date: "`r Sys.Date()`"
+knit: (function(input, ...) { rmarkdown::render(input, output_dir = here::here("Out"), ...) })
+output:
+  html_document:
+    toc: true
+    fig_caption: true
+  pdf_document:
+    toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# 1-Dimensional Paired Comparison Model
+
+```{r load-packages-1d, warning=FALSE, message=FALSE}
+library(bayesplot)
+library(coda)
+library(ggplot2)
+library(here)
+library(tidyverse)
+```
+
+## Load Model Objects
+
+```{r load-mcmc-1d}
+load(here::here("Out", "mcmc_list1d.Rdata"))
+load(here::here("Out", "summary1d.Rdata"))
+
+thetas <- grep("^theta", colnames(mcmc_list1d[[1]]), value = TRUE)
+alphas <- grep("^alpha", colnames(mcmc_list1d[[1]]), value = TRUE)
+```
+
+## Posterior Summary
+
+```{r summary-1d}
+summary1d
+```
+
+## Diagnostics
+
+#### Trace Plots
+
+`bayesplot::mcmc_trace` uses a fixed x-axis scale, enabling direct visual comparison across parameters of the same type.
+
+```{r trace-theta-1d, fig.width=12, fig.height=12}
+mcmc_trace(mcmc_list1d, pars = thetas, facet_args = list(ncol = 4, scales = "fixed"))
+```
+
+```{r trace-alpha-1d, fig.width=12, fig.height=12}
+mcmc_trace(mcmc_list1d, pars = alphas, facet_args = list(ncol = 4, scales = "fixed"))
+```
+
+#### Density Plots
+
+```{r density-1d, fig.width=6, fig.height=3}
+densplot(mcmc_list1d)
+```
+
+#### Autocorrelation Plots
+
+```{r autocorr-1d, fig.width=6, fig.height=3}
+autocorr.plot(mcmc_list1d[[1]], auto.layout = FALSE, lag.max = 20)
+```
+
+## Tidy Summary Table
+
+```{r tidy-summary-1d}
+summary1d <- summary1d |>
+  tibble::rownames_to_column("param") |>
+  mutate(
+    Variable = str_extract(param, "^[^\\.]+"),
+    ID       = str_extract(param, "(?<=\\.)\\d+")
+  ) |>
+  select(-param) |>
+  dplyr::select(Model, Variable, ID, Mean, SD, `Time-series SE`, `50%`, `2.5%`, `97.5%`)
+```
+
+## Posterior Plots
+
+```{r plot-theta-1d}
+summary1d |>
+  filter(Variable == "theta") |>
+  arrange(`50%`) |>
+  mutate(ID = factor(ID, levels = ID)) |>
+  ggplot(aes(x = ID, y = `50%`)) +
+  geom_point() +
+  geom_errorbar(aes(ymin = `2.5%`, ymax = `97.5%`), width = 0.2) +
+  labs(
+    title = "1d Posterior Median and 95% Credible Intervals — Item Quality (theta)",
+    x     = "Item ID",
+    y     = "Posterior median"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1))
+```
+
+```{r plot-alpha-1d}
+summary1d |>
+  filter(Variable == "alpha") |>
+  arrange(`50%`) |>
+  mutate(ID = factor(ID, levels = ID)) |>
+  ggplot(aes(x = ID, y = `50%`)) +
+  geom_point() +
+  geom_errorbar(aes(ymin = `2.5%`, ymax = `97.5%`), width = 0.2) +
+  labs(
+    title = "1d Posterior Median and 95% Credible Intervals — Rater Discrimination (alpha)",
+    x     = "Rater ID",
+    y     = "Posterior median"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1))
+```
+
+$\alpha$ reflects each rater's sensitivity to differences in item quality:
+
+- Large $\alpha$ $\Rightarrow$ more decisive, consistent preferences
+- Small $\alpha$ $\Rightarrow$ more variability in pairwise judgments
