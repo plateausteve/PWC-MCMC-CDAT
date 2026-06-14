@@ -335,11 +335,11 @@ if (file.exists(here::here("Out", "mcmc_list2dDP.Rdata"))) {
     
       # Additional internal MCMC updates for the DP cluster-specific gamma values
       # within each main MCMC iteration. Stored draws are later determined by thin.      
-      alpha.start=1,     # Sets the start for DP concentration parameter. Controls the tendency toward fewer or more
-      cluster.max=6,     # Truncates the DP approximation to at most 6 possible clusters, but can be smaller.
+      cluster.max=6,     # Truncates the DP approximation to at most 6 possible clusters
       cluster.mcmc=100,  # Runs 100 iterations of MCMC for clustering at each iteration of main chain
       alpha.fixed=FALSE, # Allows the concentration parameter to be learned from the data.
-      a0=.5, b0=2        # Define the hyperparameters for the Dirichlet Process prior for cluster sampling.
+      alpha.start=1,     # Sets the start for DP concentration parameter. Controls the tendency toward fewer or more
+      a0=.5, b0=2        # Define the hyperparameters for the Dirichlet Process prior for cluster sampling. a_0 = shape, b_0 = scale
     
       # To encourage more clustering of raters’ gamma values set the DP concentration parameter α to be low. 
       # Since α∼Gamma(a0,b0) choose hyperparameters a0 and b0 that favor small values of α.

@@ -9,8 +9,8 @@
 <link href="Bayesian Multidimensional CJ_files/libs/quarto-html/quarto-syntax-highlighting-7f8f88aac4f3542376d5c11b86a4c14d.css" rel="stylesheet" id="quarto-text-highlighting-styles"><meta charset="utf-8">
   <meta name="generator" content="quarto-1.9.37">
 
-  <meta name="author" content="Steve Heil">
-  <meta name="dcterms.date" content="2026-06-09">
+  <meta name="author" content="Steve Heil • heils@iu.edu">
+  <meta name="dcterms.date" content="2026-06-13">
   <title>A Bayesian multidimensional approach to modeling rater heterogeneity in comparative judgment data</title>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -133,18 +133,18 @@
   <div class="reveal">
     <div class="slides">
 
-<section id="title-slide" data-background-image="images/mcmc_walk_2d.gif" data-background-opacity="0.55" data-background-size="cover" data-notes="Target 0:20 — I’m Steve Heil, a doctoral candidate at Indiana University Bloomington in Curriculum and Instruction specializing in art education with a minor in quantitative inquiry. Thank you for the opportunity to present this methodological example of using Bayesian multidimensional paired-comparison models to ask whether rater disagreement is only noise or whether some of it can be modeled as structured heterogeneity." class="quarto-title-block center">
+<section id="title-slide" data-background-image="images/mcmc_walk_2d.gif" data-background-opacity="0.55" data-background-size="cover" data-notes="I’m Steve Heil, an Indiana University doctoral candidate and data analyst at a state education agency. Thank you for the opportunity to present this methodological example of using Bayesian multidimensional paired-comparison models to ask whether rater disagreement is only noise or whether some of it can be modeled as structured heterogeneity." class="quarto-title-block center">
   <h1 class="title">A Bayesian multidimensional approach to modeling rater heterogeneity in comparative judgment data</h1>
 
 <div class="quarto-title-authors">
 <div class="quarto-title-author">
 <div class="quarto-title-author-name">
-Steve Heil 
+Steve Heil • heils@iu.edu 
 </div>
 </div>
 </div>
 
-  <p class="date">2026-06-09</p>
+  <p class="date">2026-06-13</p>
 </section>
 <section id="binary-choices-heterogeneous-judgments" class="slide level2">
 <h2>Binary choices, heterogeneous judgments</h2>
@@ -153,12 +153,11 @@ Steve Heil
 <ul>
 <li>Raters may attend to <strong>different features</strong></li>
 <li>Different raters may weight those features <strong>differently</strong></li>
-<li>Different raters apply <strong>different perceptual orientations</strong> to the same objects</li>
 </ul>
 <p><strong>Problem:</strong> When raters disagree in paired-comparison data, is that noise, rater misfit, or <strong>structure that can be modeled?</strong></p>
 <aside class="notes">
 <p><strong>Target: 1:00</strong></p>
-<p>Comparative judgment calls for holistic judgment about which of two items is better. Paired comparison data are simple binary outcomes, but the act of judging can still be complex. Different raters may attend to different qualities of the same object, or attend differently to the same features of an object, so disagreement is not automatically error. Raters may have different perceptual orientations. The central question becomes, when raters disagree, must we treat it as misfit or model it as part of the judgment process?</p>
+<p>Comparative judgment calls for a choice about which of two items is better. The resulting paired comparison data are simple binary outcomes, but the act of judging can still be complex. Different raters may attend to different qualities of the same object, or attend differently to the same features of an object. If that’s okay, as it is seen from a postpostivist perspective, then disagreement is not automatically error. We may theorize that raters have different orientation to those features. The central question becomes, when raters disagree, must we treat it as misfit, lack of discrimination, or model it as part of the judgment process?</p>
 <style type="text/css">
         span.MJX_Assistive_MathML {
           position:absolute!important;
@@ -181,7 +180,7 @@ Steve Heil
 <li>887 binary comparisons</li>
 <li>Response: Choose between item <em>i</em> and item <em>j</em></li>
 </ul>
-<p><em>The applied setting illustrates the problem. The broader problem applies to other preference judgments with binary pairwise comparison data.</em></p>
+<p><em>The applied setting illustrates the problem. The broader problem applies to other types of preference data.</em></p>
 </div><div class="column" style="width:45%;">
 <div class="cell">
 <div class="cell-output-display">
@@ -211,8 +210,8 @@ Steve Heil
 </div></div>
 <aside class="notes">
 <p><strong>Target: 1:00</strong></p>
-<p>This empirical example comes from fourth-grade drawings from the Clark Drawing Abilities Test, judged by 12 art educators using an adaptive comparative judgment, giving 887 binary comparisons.</p>
-<p>The art context is useful because heterogeneous judgment is easy to imagine here, but the target contribution is methodological. Similar issues arise in forced-choice tasks, rankings, constructed-response scoring, and other settings where human judgment is compressed into simple observed responses.</p>
+<p>This empirical example comes from fourth-grade drawings for the Clark Drawing Abilities Test, judged by 12 art educators using adaptive comparative judgment, giving us 887 binary comparisons for the likelihood of a Bayesian analysis. A Bayesian approach is appropriate for modeling and quantifying uncertainty, especially when the likelihood data are sparse.</p>
+<p>The art context is useful because heterogeneous judgment is easy to imagine here, but the target contribution is methodological. Similar issues arise in other pairwise choice tasks, rankings, and constructed-response scoring—settings where human judgment is compressed into simple observed responses.</p>
 <style type="text/css">
         span.MJX_Assistive_MathML {
           position:absolute!important;
@@ -232,7 +231,7 @@ Steve Heil
 <p>Compares predictive adequacy: Single latent scale vs.&nbsp;rater-specific orientations in a 2D item space</p>
 <aside class="notes">
 <p><strong>Target: 0:45</strong></p>
-<p>Does a two-dimensional, Bayesian, paired-comparison model reproduce observed rater choices more accurately than a one-dimensional model? This is not framed as a hypothesis test. It is a predictive adequacy question. If there is improvement in predictive adequacy it may be due to the way the modeling. Both models use the same binary data, so any improvement comes from the latent structure assumed by the model, not from changing the data.</p>
+<p>The first of the two model-checking questions is, “Does a two-dimensional, Bayesian, paired-comparison model reproduce observed rater choices more accurately than a one-dimensional model?” This is not framed as a hypothesis test, but as a predictive adequacy question. If there is improvement in predictive adequacy it may be due to the added dimension better representing latent the rater orientation and the item quality. Both models use the same binary data, so any improvement comes from the latent structure assumed by the models, not from changing the data.</p>
 <style type="text/css">
         span.MJX_Assistive_MathML {
           position:absolute!important;
@@ -252,7 +251,7 @@ Steve Heil
 <p>A 1D model should perform better when raters share a similar direction of judgment; if the 2D models are less sensitive to the change, they are already accounting for the heterogeneity.</p>
 <aside class="notes">
 <p><strong>Target: 0:50</strong></p>
-<p>Typically when modeling subjective judgment, energy may be invested in rater calibration exercises or wasted when misfit rater judgment data is dispensed with. If raters modeled as having homogeneous orientations in judgment are selected out from the full poo of raters, a unidimensional model using their data should look better.</p>
+<p>The second question considers a typical trade off of subjective assessment. Typically when modeling judgment about quality of objects, energy may be invested in rater calibration exercises or wasted when misfit rater judgment data is collected and then dispensed with. If raters modeled as having similar orientations in judgment are selected out from the full pool of raters, a unidimensional model using their data should perform better.</p>
 <p>This contrast helps distinguish between two strategies: restrict the rater pool to reduce heterogeneity, or keep the heterogeneous rater pool and model the heterogeneity directly.</p>
 <style type="text/css">
         span.MJX_Assistive_MathML {
@@ -301,8 +300,8 @@ flowchart LR
 </div>
 <aside class="notes">
 <p><strong>Target: 1:00</strong></p>
-<p>The analytic workfolow shows, from left to right, that the same binary data feed three models: 1D, 2D, and 2D-DP. Then the models are evaluated with posterior predictive checks and DIC, followed by the selected-rater contrast.</p>
-<p>The Stan replication is a computational check. The primary models were fit in MCMCpack because those functions implement the multidimensional paired-comparison models, but Stan helps make priors and computation more transparent and allows a prior sensitivity check that is not possible with the fixed priors of the MCMCpack models.</p>
+<p>The analytic workflow shows, from left to right, that the same binary data feed three models: 1D, 2D, and 2D-DP. Then the models are evaluated with posterior predictive checks and by their deviance information criteria (DIC), followed by the selected-rater contrast.</p>
+<p>The Stan replication is a computational check offering transparency, and prior sensitivity check. The primary models were fit in MCMCpack because those functions introduced the multidimensional paired-comparison models, but Stan helps make priors and computation more transparent and allows a prior sensitivity check that is not possible with the fixed, generic, weakly informative priors of the MCMCpack models.</p>
 <style type="text/css">
         span.MJX_Assistive_MathML {
           position:absolute!important;
@@ -317,7 +316,7 @@ flowchart LR
 </section>
 <section id="barg-aligned-reporting-choices" class="slide level2">
 <h2>BARG-aligned reporting choices</h2>
-<p>Kruschke’s (2021) Bayesian Analysis Reporting Guidelines emphasize that Bayesian analyses should make the model, computation, posterior checks, and reproducibility visible to the reader.</p>
+<p>Kruschke’s Bayesian Analysis Reporting Guidelines emphasize that Bayesian analyses should make the model, computation, posterior checks, and reproducibility visible.</p>
 <div class="columns">
 <div class="column" style="width:50%;">
 <p><strong>Analysis goal and model</strong></p>
@@ -331,7 +330,7 @@ flowchart LR
 <p><strong>Computation and posterior checks</strong></p>
 <ul>
 <li>Posterior predictive checks tied directly to the two modeling questions</li>
-<li>MCMC diagnostics: <span class="math inline">\(\hat{R}\)</span>, ESS, trace, ACF, and density checks</li>
+<li>MCMC diagnostics: <span class="math inline">\(\hat{R}\)</span>, ESS, trace, ACF, and density visuals</li>
 <li>Estimation settings and software reported in backup slides</li>
 <li>RStan replication and prior-sensitivity checks reported in backup slides</li>
 </ul>
@@ -341,6 +340,7 @@ flowchart LR
 <p><strong>Target: 0:45</strong></p>
 <p>Kruschke’s BARG paper pushed me to make the Bayesian reporting choices explicit: what the model is, what the priors and constraints are, how computation was checked, and how posterior predictions were evaluated.</p>
 <p>This analysis is descriptive and model-checking oriented. I am not making ROPE decisions, comparing models by a Bayes-factor, or using threshold claims.</p>
+<p>[no need to read backup info]</p>
 <p>ROPE = Region of Practical Equivalence is a Bayesian way to ask whether an effect is small enough to count as practically equivalent to zero, or to some other null value. Instead of only asking “is the parameter exactly zero?”, you define a range around zero that would be considered practically negligible.</p>
 <p>Bayes Factor model comparison checks how likely the data are under each model relative to the other. Yes comparing models, but not through Bayes factors. I am using posterior predictive checks and DIC as descriptive model-checking evidence.</p>
 <style type="text/css">
@@ -374,8 +374,8 @@ flowchart LR
 </div>
 <aside class="notes">
 <p><strong>Target: 1:10</strong></p>
-<p>In the 1D paired-comparison model, each item has one latent location, and the choice probability depends on the difference between two item locations. This as the baseline model, similar to Thurstone’s “law of comparative judgment” case IV. It uses a probit link to linearize the differences between items rather than the logit link of a Bradlye-Terry-Luce model.</p>
-<p>The rater-specific discrimination parameter lets raters differ in how strongly they follow that common ordering. But the model still has only one latent direction available. If raters attend to different features, that heterogeneity may show up as lower discrimination or residual misfit rather than as meaningful structure.</p>
+<p>In the 1D paired-comparison model, each item has one latent location, and the choice probability depends on the difference between two item locations. This is the baseline model, similar to Thurstone’s “law of comparative judgment” case IV. It uses a probit link map the linear latent difference to a choice probability, as opposed to the use of the logit link of the more common Bradley-Terry-Luce model.</p>
+<p>The rater-specific discrimination parameter lets raters differ in how small of a difference in theta is detectable. But the model still has only one latent direction available. If raters attend to different features, that heterogeneity may show up as lower discrimination or residual misfit rather than as meaningful structure.</p>
 <style type="text/css">
         span.MJX_Assistive_MathML {
           position:absolute!important;
@@ -410,8 +410,9 @@ flowchart LR
 </div>
 <aside class="notes">
 <p><strong>Target: 1:20</strong></p>
-<p>Each drawing has two coordinates. Each rater has an orientation angle through that space. The model asks which drawing is farther along that rater’s direction. The two-dimensional model locates each item on two latent dimensions based on the rater orientation parameter, gamma, the cosine and sine of which are multiplied by each difference in theta to tease apart the two dimensions from binary data, also using a probit link to linearize probabilistic differences.</p>
-<p>Whereas the 1D model asks which drawing is higher on a common scale; the 2D asks which drawing is farther along the direction this rater appears to use. To the extent to which disagreement is due to rater orientation, disagreement can become part of the generative model, not merely a residual problem after imposing a single ordering.</p>
+<p>In specifying the 2d model, each drawing will have two coordinates. Each rater will have an orientation angle through that space. The model asks which drawing is farther along a rater’s direction.</p>
+<p>It locates each item on two latent dimensions based on the rater orientation parameter, gamma, the cosine and sine of which are multiplied by the differences in thetas to tease apart the two dimensions from binary data. The probit link transforms these linear latent differnces into a proability.</p>
+<p>Whereas the 1D model asks which drawing is higher on a common scale; the 2D asks which drawing is farther along the direction this rater appears to use. To the extent of which disagreement is due to rater orientation, disagreement can become part of the generative model, not merely a residual problem after imposing a single ordering.</p>
 <style type="text/css">
         span.MJX_Assistive_MathML {
           position:absolute!important;
@@ -470,7 +471,7 @@ flowchart LR
 <aside class="notes">
 <p><strong>Target: 1:00</strong></p>
 <p>A two-dimensional latent space can be rotated or reflected without changing the likelihood, so the model needs constraints to orient the space. These two items functioned as anchors.</p>
-<p>The two anchor drawings define the orientation used for interpretation. Creative elaboration and pictorial convention are provisional labels, not validated constructs. The key claim is not that these are the true dimensions of drawing ability, but that the model can represent structured variation in judgment.</p>
+<p>The two anchor drawings define the orientation used for interpretation. Creative elaboration and pictorial convention are provisional labels, not validated constructs. The key claim is not that these are the true dimensions of drawing ability, but that the model can represent structured variation in judgment. Having taught elementary art for twelve years, however, and having listened to the art teachers who served as raters for this project, I had a strong sense that these would be valid dimensions to explore.</p>
 <style type="text/css">
         span.MJX_Assistive_MathML {
           position:absolute!important;
@@ -486,16 +487,19 @@ flowchart LR
 <section id="dirichlet-process-extension" class="slide level2">
 <h2>Dirichlet process extension</h2>
 <p>The <strong>2D-DP model</strong> keeps the same 2D item-space specification and identification constraints, but places a DP prior over rater orientations:</p>
-<p><span class="math display">\[\gamma_r \sim G, \qquad G \sim \operatorname{DP}(\alpha_{\mathrm{DP}}G_0), \qquad G_0 = \operatorname{Unif}(0,\pi/2)\]</span></p>
+<p><span class="math display">\[\gamma_r \sim G, \qquad G \sim DP(\alpha G_0), \qquad G_0 = Unif(0,\pi/2), \qquad \alpha \sim  Gamma(a_0,b_0)\]</span></p>
 <p>This allows the model to infer whether rater orientations cluster without fixing the number of groups in advance.</p>
 <aside class="notes">
 <p><strong>Target: 0:45</strong></p>
-<p>The DP model keeps the same two-dimensional item-space structure but changes the prior over rater orientations. Instead of assuming every rater orientation is independent or fixing the number of rater groups ahead of time, the DP prior allows the model to borrow strength across raters and infer whether orientations cluster. Estimating <strong>rater orientations with a clustering prior</strong></p>
+<p>We model each rater’s orientation angle as coming from an unknown distribution in the DP model. That unknown distribution gets a Dirichlet process prior, centered on a uniform distribution from zero to ninety degrees, with alpha controlling how much clustering we expect among raters.</p>
+<p>The DP model keeps the same two-dimensional item-space structure but changes the prior over rater orientations. Instead of assuming every rater orientation is independent or fixing the number of rater groups ahead of time, the DP prior allows the model to borrow strength across raters and infer whether orientations cluster.</p>
+<p>The likelihood still tells the model what orientations explain each judge’s choices, but the DP prior says: “rather than estimating 12 wholly independent orientations, consider that some judges may be using effectively the same orientation.”</p>
+<p>[no need to read on unless asked]</p>
 <p>gamma_j is both:<br>
 (1) the judge’s latent orientation in the 2D perceptual space<br>
-(2) an object whose prior distribution is discrete under the DP,<br>
-allowing judges to share the same gamma value by belonging to the same cluster</p>
-<p>The likelihood still tells the model what orientations explain each judge’s choices, but the DP prior says: “rather than estimating 13 wholly independent orientations, consider that some judges may be using effectively the same orientation.”</p>
+(2) an object whose prior distribution is discrete under the DP, allowing judges to share the same gamma value by belonging to the same cluster</p>
+<p>The alpha prior gets a Gamma hyperprior, since alpha is greater than 0. Gamma(a0,b0) for alpha: prior over how clustered rater orientations are.</p>
+<p>The gamma is restricted to 0 and 90 degrees to keep all of the vectors in the same quadrant, with no orientation in the quadrant favored. Uniform(0, pi/2) for G0: neutral prior over possible rater orientation angles.</p>
 <style type="text/css">
         span.MJX_Assistive_MathML {
           position:absolute!important;
@@ -515,7 +519,6 @@ allowing judges to share the same gamma value by belonging to the same cluster</
 <div class="column" style="width:50%;">
 <p><strong>Check 1: Simulated proportion of item-one choices</strong></p>
 <p>Does the model reproduce the overall balance of binary choices?</p>
-<p>This is the conventional posterior predictive p-value check (Levy &amp; Mislevy, 2016): compare the feature of interest both model-implied and observed. In this case, the item-one proportion to its posterior predictive distribution.</p>
 </div><div class="column" style="width:50%;">
 <p><strong>Check 2: Simulated correct choices (row-level)</strong></p>
 <p>For each observed comparison, does the simulated choice match the observed choice?</p>
@@ -523,7 +526,7 @@ allowing judges to share the same gamma value by belonging to the same cluster</
 <p>The row-level check is the <strong>more discriminating</strong> test — a model could reproduce the marginal proportion while still failing to reproduce which item was chosen in particular comparisons.</p>
 <aside class="notes">
 <p><strong>Target: 1:10</strong></p>
-<p>Posterior predictive checks are the main evidence for both questions. For each model, simulate replicated choice data from posterior draws and compare features of those replicated choices to the observed choices.</p>
+<p>Posterior predictive checks are the main evidence for both questions. First is the conventional posterior predictive p-value check: compare the feature of interest both model-implied and observed. In this case, the feature of interest is the item-one choice proportion to its proportion in posterior predictive distribution from 200 simulated data sets.</p>
 <p>The item-one proportion is a broad check of overall balance. The row-level correct-choice check is more demanding: it asks whether the simulated choice matches the observed choice for each comparison row.</p>
 <p>A model can pass the standard PPMC while still failing to reproduce the actual pattern of choices.</p>
 <style type="text/css">
@@ -594,14 +597,14 @@ allowing judges to share the same gamma value by belonging to the same cluster</
 <div class="callout callout-note no-icon callout-style-simple">
 <div class="callout-body">
 <div class="callout-content">
-<p>Consistent with BARG, model comparison is interpreted as descriptive evidence about predictive adequacy. I am not using DIC as a threshold-based decision rule.</p>
+<p>Consistent with BARG, model comparison is interpreted as descriptive evidence about predictive adequacy.</p>
 </div>
 </div>
 </div>
 <aside class="notes">
 <p><strong>Target: 1:25</strong></p>
-<p>Start with the main result. All models can reproduce the overall balance of item-one choices, but the row-level check separates them.</p>
-<p>The 1D model reproduces about 62 percent of observed choices. The 2D and 2D-DP models are closer to 68 percent. That is the main predictive improvement.</p>
+<p>Let’s start with the main result. All models can reproduce the overall balance of item-one choices (P-values of .21-.28), but the row-level check separates them.</p>
+<p>The 1D model reproduces about 62 percent of observed choices. The 2D and 2D-DP models are closer to 68 percent. A 33% improvement in odds. That is the main predictive improvement. Shown also are the 95% equal-tailed intervals (ETI).</p>
 <p>DIC tells the same broad story, with a large improvement from 1D to 2D and only a small additional improvement from 2D to 2D-DP.</p>
 <style type="text/css">
         span.MJX_Assistive_MathML {
@@ -642,7 +645,8 @@ allowing judges to share the same gamma value by belonging to the same cluster</
 <p><em>Rater disagreement becomes a difference in orientation through the same latent item space — not only deviation from a single ordering.</em></p>
 <aside class="notes">
 <p><strong>Target: 1:15</strong></p>
-<p>On the left, the drawings are located in a two-dimensional latent space with 95% CrI. On the right, each arrow represents a rater’s median estimated orientation through that same space.</p>
+<p>On the left, the drawings are located in a two-dimensional latent space by their full posterior densities. In this case, visualization of the full posterior is readily interpretable and more informative than point estimates and ETIs.</p>
+<p>On the right, each arrow represents a rater’s median estimated orientation through that same space.</p>
 <p>Some raters orient more toward one dimension and others more toward the other. That changes the interpretation of disagreement. In the 1D model, departures from the dominant order can look like lower consistency. In the 2D model, some of that variation becomes a difference in orientation through the item space.</p>
 <style type="text/css">
         span.MJX_Assistive_MathML {
@@ -700,9 +704,9 @@ allowing judges to share the same gamma value by belonging to the same cluster</
 </div>
 <aside class="notes">
 <p><strong>Target: 1:00</strong></p>
-<p>The selected-rater analysis is not about identifying better judges. It asks what happens when rater heterogeneity is reduced.</p>
-<p>The 1D model improves substantially with the more homogeneous rater subset. The 2D model changes less. That is consistent with the argument that the 2D model is already accounting for some systematic orientation heterogeneity in the full rater pool.</p>
-<p>The tradeoff is important: restricting raters can make a single scale cleaner, but it may remove meaningful information about variation in judgment. Discarding data from raters who don’t agree doesn’t improve the predictive adequacy of the model that is already modeling their orientation.</p>
+<p>The selected-rater analysis is not about identifying better judges, which would be ontologically problematic for many in the field of art education. It asks what happens when rater heterogeneity is reduced.</p>
+<p>The 1D model improves substantially in predictive adequacy with the more homogeneous rater subset. The 2D model changes less. That is consistent with the argument that the 2D model is already accounting for some systematic orientation heterogeneity in the full rater pool.</p>
+<p>The trade-off is important: restricting raters can make a single scale cleaner, but it may remove meaningful information about variation in judgment. Discarding data from raters who don’t agree doesn’t improve the predictive adequacy of the model that is already modeling their orientation.</p>
 <style type="text/css">
         span.MJX_Assistive_MathML {
           position:absolute!important;
@@ -736,10 +740,10 @@ allowing judges to share the same gamma value by belonging to the same cluster</
 <p><strong>Target: 1:00</strong></p>
 <p>The MCMC diagnostics looked acceptable for the main MCMCpack models: R-hat near 1, ESS above 1,000, and trace/ACF checks show no concerning patterns.</p>
 <p>The Stan replication was included to make the priors explicit and to check whether the substantive conclusions were artifacts of the MCMCpack implementation. The 1D item ranking was nearly identical across implementations, although Stan gave wider credible intervals.</p>
-<p>MCMCpack was useful because it implements the paired-comparison models directly, including the multidimensional model.</p>
+<p>MCMCpack was useful because it implements the paired-comparison models directly, including the multidimensional model. For me it offered an introduction to Bayesian analysis and the possibilities of multidimensional modeling of rater judgment.</p>
 <p>Stan was useful because it made the priors explicit and gave stronger computational diagnostics.</p>
-<p>MCMCpack’s MH sampler may produce usable-looking output while exploring the posterior less thoroughly; Stan’s HMC/NUTS is more demanding and often reveals when the posterior geometry is difficult.</p>
-<p>I’d like to close by reminding that the main comparison is based on posterior predictive behavior, not only parameter estimates.</p>
+<p>The MCMCpack models use a Metropolis-Hastings-within-Gibbs sampler, whereas the Stan replications use Hamiltonian Monte Carlo through NUTS.</p>
+<p>That matters because both are valid MCMC approaches, but Stan’s sampler tends to explore correlated joint posteriors more efficiently, which may explain why the Stan intervals are a bit wider.</p>
 <style type="text/css">
         span.MJX_Assistive_MathML {
           position:absolute!important;
@@ -764,7 +768,7 @@ allowing judges to share the same gamma value by belonging to the same cluster</
 <p>This problem is not specific to art: other settings where human judgments are reduced to simple observed responses may share this structure.</p>
 <aside class="notes">
 <p><strong>Target: 1:00</strong></p>
-<p>Stepping back from the art example, binary choice data can contain more structure than a rank order. THere may be multiple dimensions contributing, especially in the difficult calls where discrimination is most difficult for the raters.</p>
+<p>Stepping back from the art example, binary choice data can contain more structure than a rank order. There may be multiple dimensions contributing, especially in the difficult calls where discrimination is most difficult for the raters.</p>
 <p>A 1D model is useful when a single latent scale is the goal and the rater pool is reasonably homogeneous. But when objects are complex and raters are heterogeneous, one scale may compress meaningful variation.</p>
 <p>The 2D model asks whether disagreement reflects different directions through a shared latent space. The DP extension asks whether those directions cluster. The broader relevance is any setting where human judgment is observed through simple responses.</p>
 <style type="text/css">
@@ -788,7 +792,7 @@ allowing judges to share the same gamma value by belonging to the same cluster</
 <aside class="notes">
 <p><strong>Target: 0:40</strong></p>
 <p>Returning here to the two model-checking questions with evidence from this applied example, For Q1, the answer is yes in this example: the 2D models reproduce row-level choices better than the 1D model.</p>
-<p>For Q2, the 1D model becomes more competitive after restricting the rater pool, which supports the idea that this unidimensional model benefit when heterogeneity is reduced, but for these 2D models heterogenous raters have no effect, “the more the merrier” for the 2D model.</p>
+<p>For Q2, the 1D model becomes more competitive after restricting the rater pool, which supports the idea that this unidimensional model benefits when heterogeneity is reduced, but for these 2D models heterogenous raters have no effect. It’s “the more the merrier” for the 2D model.</p>
 <style type="text/css">
         span.MJX_Assistive_MathML {
           position:absolute!important;
@@ -803,8 +807,7 @@ allowing judges to share the same gamma value by belonging to the same cluster</
 </section>
 <section class="slide level2">
 
-<p>The methodological question is not only <em>which item is preferred.</em></p>
-<p>It is also <strong>what latent direction through the item space each judge appears to use</strong> when making that preference.</p>
+<p>The question is not only <em>which item is preferred,</em> it is also <strong>what latent direction through the item space each judge appears to use</strong> when making that preference.</p>
 <blockquote>
 <p>Multidimensional Bayesian comparative judgment models can turn rater disagreement into interpretable structure.</p>
 </blockquote>
@@ -824,12 +827,8 @@ allowing judges to share the same gamma value by belonging to the same cluster</
           display:block!important;
       }</style></aside>
 </section>
-<section class="slide level2">
-
-</section>
-<section>
-<section id="backup-slides" class="title-slide slide level1 center" data-background-color="#f0f0f0">
-<h1>Backup Slides</h1>
+<section id="backup-slides" class="slide level2" data-background-image="images/mcmc_walk_2d.gif" data-background-size="cover" data-background-opacity="0.55">
+<h2>Backup Slides</h2>
 <p><em>Available for questions on model specification, priors, estimation, diagnostics, or interpretation</em></p>
 </section>
 <section id="a.-full-model-estimation-settings" class="slide level2">
@@ -965,6 +964,19 @@ allowing judges to share the same gamma value by belonging to the same cluster</
 </div>
 </div>
 </div>
+<aside class="notes">
+<p>Standard normal prior is a generic, weakly informative prior.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
 </section>
 <section id="c.-prior-sensitivity-check-2d-theta-scale" class="slide level2">
 <h2>C. Prior sensitivity check: 2D theta scale</h2>
@@ -1388,11 +1400,8 @@ allowing judges to share the same gamma value by belonging to the same cluster</
 <p><strong>Future directions</strong></p>
 <ul>
 <li>Replication with more items and more raters</li>
-<li>Preregistered model checks</li>
 <li>Additional Stan reparameterization or sampler tuning for very broad priors</li>
-<li>PSIS-LOO as an alternative to DIC</li>
 <li>External validity evidence for the identified dimensions</li>
-<li>Comparison with richer rater models (e.g., mixture of rater types)</li>
 </ul>
 </section>
 <section id="p.-key-takeaways" class="slide level2 center">
@@ -1404,8 +1413,14 @@ allowing judges to share the same gamma value by belonging to the same cluster</
 <li><p>Selected-rater analyses show what is <strong>gained and lost</strong> by restricting the rater pool rather than modeling it</p></li>
 <li><p>The central contrast: heterogeneity is either <strong>removed</strong> (rater restriction) or <strong>modeled</strong> (2D / 2D-DP structure)</p></li>
 </ol>
+</section>
+<section id="q.-replication-repository" class="slide level2 center">
+<h2>Q. Replication repository</h2>
+<p>Slides, analysis scripts, Stan model files, and replication notes are available at:</p>
+<p><a href="https://github.com/plateausteve/PWC-MCMC-CDAT" class="uri">https://github.com/plateausteve/PWC-MCMC-CDAT</a></p>
+<p>The repository README describes the expected R package setup, analysis order, and which generated outputs are intentionally recreated locally rather than tracked.</p>
 
-</section></section>
+</section>
     </div>
   <div class="quarto-auto-generated-content" style="display: none;">
 <div class="footer footer-default">
