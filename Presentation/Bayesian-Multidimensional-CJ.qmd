@@ -174,7 +174,9 @@ Comparative judgment calls for a choice about which of two items is better. The 
 - 887 binary comparisons
 - Response: Choose between item *i* and item *j*
 
-*The applied setting illustrates the problem. The broader problem applies to other types of preference data.*
+*Why Bayesian analysis? Subjective probability and random variable estimates match the field's dominant ontology.*
+
+*The applied setting in art education illustrates the broader problem which applies to other types of preference data.*
 :::
 
 ::: {.column width="45%"}
@@ -191,7 +193,9 @@ data.frame(
 :::::
 
 ::: notes
-This empirical example comes from fourth-grade drawings for the Clark Drawing Abilities Test, judged by 12 art educators using adaptive comparative judgment, giving us 887 binary comparisons for the likelihood of a Bayesian analysis. A Bayesian approach is appropriate for modeling and quantifying uncertainty, especially when the likelihood data are sparse.
+This empirical example comes from fourth-grade drawings for the Clark Drawing Abilities Test, judged by 12 art educators using adaptive comparative judgment, giving us 887 binary comparisons for the likelihood of a Bayesian analysis.
+
+A Bayesian approach is appropriate for modeling and quantifying uncertainty, especially when the data are sparse, and the random variable estimates match the ontology of art education better than frequentist fixed effects and random error.
 
 The art context is useful because heterogeneous judgment is easy to imagine here, but the target contribution is methodological. Similar issues arise in other pairwise choice tasks, rankings, and constructed-response scoring—settings where human judgment is compressed into simple observed responses.
 :::
@@ -222,10 +226,14 @@ How does predictive performance change when the analysis is restricted to raters
 
 A 1D model should perform better when raters share a similar direction of judgment; if the 2D models are less sensitive to the change, they are already accounting for the heterogeneity.
 
-::: notes
-The second question is "How does predictive performance change when the analysis is restricted to raters with more similar estimated orientations?" This considers a typical trade off of subjective assessment. Typically when modeling judgment about quality of objects, energy may be invested in rater calibration exercises or wasted when misfit rater judgment data is collected and then dispensed with. If raters modeled as having similar orientations in judgment are selected out from the full pool of raters, a unidimensional model using their data should perform better.
+*Heterogeneous judgment is central to pluralism, dominant in art-education scholarship since the 1990s.*
 
-This contrast helps distinguish between two strategies: restrict the rater pool to reduce heterogeneity, or keep the heterogeneous rater pool and model the heterogeneity directly.
+::: notes
+The second question is "How does predictive performance change when the analysis is restricted to raters with more similar estimated orientations?"
+
+This considers a typical trade off of subjective assessment. Typically when modeling judgment about quality of objects, energy may be invested in rater calibration exercises or wasted when misfit rater judgment data is collected and then discarded. If raters modeled as having similar orientations in judgment are selected out from the full pool of raters, a unidimensional model using their data should perform better.
+
+This contrast helps distinguish between two strategies: restrict the rater pool to reduce heterogeneity, or keep the heterogeneous rater pool and model the heterogeneity directly. Since the 1990's the field of art education in the US has prized pluralism. In that context, inclusive approaches are appropriate.
 :::
 
 ------------------------------------------------------------------------
@@ -238,13 +246,13 @@ flowchart LR
   A["Binary CJ data<br/>887 comparisons<br/>12 raters · 16 items"] --> B["1D model<br/>baseline"]
   A --> C["2D model<br/>rater orientations"]
   A --> D["2D-DP model<br/>orientation clusters"]
-  B -. computational<br/>validation .-> H["Stan replication<br/>1D and 2D<br/>prior control +<br/>MH vs. NUTS"]
-  C -. computational<br/>validation .-> H
   B --> E["Posterior predictive<br/>checks"]
   C --> E
   D --> E
   E --> F["Model comparison<br/>DIC"]
   F --> G["Selected-rater<br/>contrast<br/>(Q2)"]
+  B -. computational<br/>validation .-> H["Stan replication<br/>1D and 2D<br/>prior control +<br/>MH vs. NUTS"]
+  C -. computational<br/>validation .-> H
 ```
 
 *Model specification → predictive checking → model comparison → sensitivity contrast*
@@ -257,46 +265,6 @@ Primary models estimated with MCMCpack paired-comparison functions (Martin, Quin
 The analytic workflow shows, from left to right, that the same binary data feed three models: 1D, 2D, and 2D-DP. Then the models are evaluated with posterior predictive checks and by their deviance information criteria (DIC), followed by the selected-rater contrast for Q2.
 
 The Stan replication is a computational check offering transparency, and prior sensitivity check. The primary models were fit in MCMCpack because those functions introduced the multidimensional paired-comparison models, but Stan helps make priors and computation more transparent and allows a prior sensitivity check that is not possible with the fixed, generic, weakly informative priors of the MCMCpack models.
-:::
-
-------------------------------------------------------------------------
-
-## BARG-aligned reporting choices
-
-Kruschke's Bayesian Analysis Reporting Guidelines emphasize that Bayesian analyses should make the model, computation, posterior checks, and reproducibility visible.
-
-::::: columns
-::: {.column width="50%"}
-**Analysis goal and model**
-
-- Descriptive/model-checking comparison, not null-hypothesis testing
-- Likelihood and focal parameters stated for 1D, 2D, and 2D-DP models
-- Priors and 2D identification constraints reported in backup slides
-- No ROPE, Bayes factor, or threshold decision rule is used
-:::
-
-::: {.column width="50%"}
-**Computation and posterior checks**
-
-- Posterior predictive checks tied directly to the two modeling questions
-- MCMC diagnostics: $\hat{R}$, ESS, trace, ACF, and density visuals
-- Estimation settings and software reported in backup slides
-- RStan replication and prior-sensitivity checks reported in backup slides
-:::
-:::::
-
-*BARG reference: Kruschke (2021), Bayesian Analysis Reporting Guidelines.*
-
-::: notes
-Kruschke's BARG paper pushed me to make the Bayesian reporting choices explicit: what the model is, what the priors and constraints are, how computation was checked, and how posterior predictions were evaluated.
-
-This analysis is descriptive and model-checking oriented. I am not making ROPE decisions, comparing models by a Bayes-factor, or using threshold claims.
-
-\[no need to read backup info\]
-
-ROPE = Region of Practical Equivalence is a Bayesian way to ask whether an effect is small enough to count as practically equivalent to zero, or to some other null value. Instead of only asking “is the parameter exactly zero?”, you define a range around zero that would be considered practically negligible.
-
-Bayes Factor model comparison checks how likely the data are under each model relative to the other. Yes comparing models, but not through Bayes factors. I am using posterior predictive checks and DIC as descriptive model-checking evidence.
 :::
 
 ------------------------------------------------------------------------
@@ -355,9 +323,54 @@ Whereas the 1D model asks which drawing is higher on a common scale; the 2D asks
 
 ------------------------------------------------------------------------
 
+## Dirichlet process extension
+
+The **2D-DP model** keeps the same 2D item-space specification and identification constraints, but places a DP prior over rater orientations:
+
+$$\gamma_r \sim G, \qquad G \sim DP(\alpha G_0), \qquad G_0 = Unif(0,\pi/2), \qquad \alpha \sim  Gamma(a_0,b_0)$$
+
+This allows the model to infer whether rater orientations cluster without fixing the number of groups in advance.
+
+::: notes
+We model each rater’s orientation angle as coming from an unknown distribution in the DP model. That unknown distribution gets a Dirichlet process prior, centered on a uniform distribution from zero to ninety degrees, with alpha controlling how much clustering we expect among raters.
+
+The DP model keeps the same two-dimensional item-space structure but changes the prior over rater orientations. Instead of assuming every rater orientation is independent or fixing the number of rater groups ahead of time, the DP prior allows the model to borrow strength across raters and infer whether orientations cluster.
+
+The likelihood still tells the model what orientations explain each judge’s choices, but the DP prior says: “rather than estimating 12 wholly independent orientations, consider that some judges may be using effectively the same orientation.”
+
+gamma_j is both:\
+(1) the judge's latent orientation in the 2D perceptual space\
+(2) an object whose prior distribution is discrete under the DP, allowing judges to share the same gamma value by belonging to the same cluster
+
+The alpha prior gets a Gamma hyperprior, since alpha is greater than 0. Gamma(a0,b0) for alpha: prior over how clustered rater orientations are.
+
+The gamma is restricted to 0 and 90 degrees to keep all of the vectors in the same quadrant, with no orientation in the quadrant favored. Uniform(0, pi/2) for G0: neutral prior over possible rater orientation angles.
+:::
+
+------------------------------------------------------------------------
+
+## Prior specification and constraints
+
+| Parameter | 1D | 2D | 2D-DP |
+|------------------|------------------|------------------|------------------|
+| Item locations $\theta$ | $N(0,\,1)$ | $N_2(\mathbf{0},\,\mathbf{I}_2)$ | $N_2(\mathbf{0},\,\mathbf{I}_2)$ |
+| Rater discrimination $\alpha_r$ | $N(0,\,4)$ | — | — |
+| Rater orientation $\gamma_r$ | — | $\operatorname{Unif}(0,\,\pi/2)$ | $\gamma_r \sim G,\; G \sim \operatorname{DP}(\alpha_{\mathrm{DP}} G_0)$ |
+| DP concentration $\alpha_{\mathrm{DP}}$ | — | — | $\operatorname{Gamma}(0.5,\,2)$ |
+
+::: {.callout-warning appearance="minimal"}
+Dimension labels are interpretive summaries of the identified latent space — not independently validated constructs.
+:::
+
+::: notes
+Standard normal prior is a generic, weakly informative prior. I₂ is the identity covariance matrix, meaning the two latent dimensions are given the same prior scale and are treated as independent before seeing the data.
+:::
+
+------------------------------------------------------------------------
+
 ## Identification constraints for the 2D models
 
-The 2D latent space is invariant to rotation and reflection without constraints. The same anchor constraints were used for the **2D** and **2D-DP** models:
+A two-dimensional latent space can be rotated or reflected without changing the likelihood, so the model needs constraints to orient the space. The same anchor constraints were used for the **2D** and **2D-DP** models:
 
 ::::: columns
 ::: {.column width="48%"}
@@ -380,34 +393,6 @@ Dimension labels are **provisional** — conditional on model specification and 
 A two-dimensional latent space can be rotated or reflected without changing the likelihood, so the model needs constraints to orient the space. These two items functioned as anchors.
 
 The two anchor drawings define the orientation used for interpretation. Creative elaboration and pictorial convention are provisional labels, not validated constructs. The key claim is not that these are the true dimensions of drawing ability, but that the model can represent structured variation in judgment. Having taught elementary art for twelve years, however, and having listened to the art teachers who served as raters for this project, I had a strong sense that these would be valid dimensions to explore.
-:::
-
-------------------------------------------------------------------------
-
-## Dirichlet process extension
-
-The **2D-DP model** keeps the same 2D item-space specification and identification constraints, but places a DP prior over rater orientations:
-
-$$\gamma_r \sim G, \qquad G \sim DP(\alpha G_0), \qquad G_0 = Unif(0,\pi/2), \qquad \alpha \sim  Gamma(a_0,b_0)$$
-
-This allows the model to infer whether rater orientations cluster without fixing the number of groups in advance.
-
-::: notes
-We model each rater’s orientation angle as coming from an unknown distribution in the DP model. That unknown distribution gets a Dirichlet process prior, centered on a uniform distribution from zero to ninety degrees, with alpha controlling how much clustering we expect among raters.
-
-The DP model keeps the same two-dimensional item-space structure but changes the prior over rater orientations. Instead of assuming every rater orientation is independent or fixing the number of rater groups ahead of time, the DP prior allows the model to borrow strength across raters and infer whether orientations cluster.
-
-The likelihood still tells the model what orientations explain each judge’s choices, but the DP prior says: “rather than estimating 12 wholly independent orientations, consider that some judges may be using effectively the same orientation.”
-
-\[no need to read on unless asked\]
-
-gamma_j is both:\
-(1) the judge's latent orientation in the 2D perceptual space\
-(2) an object whose prior distribution is discrete under the DP, allowing judges to share the same gamma value by belonging to the same cluster
-
-The alpha prior gets a Gamma hyperprior, since alpha is greater than 0. Gamma(a0,b0) for alpha: prior over how clustered rater orientations are.
-
-The gamma is restricted to 0 and 90 degrees to keep all of the vectors in the same quadrant, with no orientation in the quadrant favored. Uniform(0, pi/2) for G0: neutral prior over possible rater orientation angles.
 :::
 
 ------------------------------------------------------------------------
@@ -467,13 +452,13 @@ left_join(correct_rates, dic_table, by = "Model") |>
 *The DP extension helps nudge gammas and describe rater clustering but is not the primary source of predictive improvement.*
 
 ::: {.callout-note appearance="minimal"}
-Consistent with BARG, model comparison is interpreted as descriptive evidence about predictive adequacy.
+Consistent with Krushcke's (2021) BARG, model comparison is interpreted as descriptive evidence about predictive adequacy.
 :::
 
 ::: notes
 Let's start with the main result. All models can reproduce the overall balance of item-one choices (P-values of .21-.28), but the row-level check separates them.
 
-The 1D model reproduces about 62 percent of observed choices. The 2D and 2D-DP models are closer to 68 percent. A 29% improvement in odds (1.29 [1.03,1.68]). That is the main predictive improvement. Shown also are the 95% equal-tailed intervals (ETI).
+The 1D model reproduces about 62 percent of observed choices. The 2D and 2D-DP models are closer to 68 percent. A 29% improvement in odds (1.29 \[1.03,1.68\]). That is the main predictive improvement. Shown also are the 95% equal-tailed intervals (ETI).
 
 DIC tells the same broad story, with a large improvement from 1D to 2D and only a small additional improvement from 2D to 2D-DP.
 :::
@@ -584,13 +569,13 @@ The trade-off is important: restricting raters can make a single scale cleaner, 
 - Gelman-Rubin $\hat{R}$ close to 1.0 across all parameters
 - ESS \> 1,000 for all parameters
 - Trace plots and ACF plots inspected; no evidence of poor mixing
-- These diagnostics address BARG's computation-reporting emphasis: convergence and resolution of retained posterior draws
+- These diagnostics address BARG computation-reporting emphasis: convergence and resolution of retained posterior draws
 
-**RStan replication of the 1D model**
+**RStan replication of the 1D & 2D models**
 
-- Replicates MCMCpack 1D model in Stan with explicit prior specification
-- Item ranking correlation between implementations: $\rho_S \approx 0.99$
-- Stan's HMC yields slightly wider credible intervals (more thorough joint posterior exploration)
+- Replicates MCMCpack models in Stan with explicit prior specification, broader and narrower thetas
+- Item ranking correlation between implementations: $\rho_S  \ge 0.97$
+- Stan's HMC yields slightly wider credible intervals (more thorough joint posterior exploration) than MH
 - Substantive interpretation unchanged
 
 *Primary inferential comparison is based on posterior predictive behavior, not parameter estimates alone.*
@@ -598,7 +583,7 @@ The trade-off is important: restricting raters can make a single scale cleaner, 
 ::: notes
 The MCMC diagnostics looked acceptable for the main MCMCpack models: R-hat near 1, ESS above 1,000, and trace/ACF checks show no concerning patterns.
 
-The Stan replication was included to make the priors explicit and to check whether the substantive conclusions were artifacts of the MCMCpack implementation. The 1D item ranking was nearly identical across implementations, although Stan gave wider credible intervals.
+The Stan replication was included to make the priors explicit and to check whether the substantive conclusions were artifacts of the MCMCpack implementation. The 1D & 2D item rankings were nearly identical across implementations, although Stan gave wider credible intervals.
 
 MCMCpack was useful because it implements the paired-comparison models directly, including the multidimensional model. For me it offered an introduction to Bayesian analysis and the possibilities of multidimensional modeling of rater judgment.
 
@@ -691,31 +676,7 @@ PPMC simulations: 200 draws from retained posterior samples for all three MCMCpa
 
 ------------------------------------------------------------------------
 
-## B. Prior specification and constraints
-
-| Parameter | 1D | 2D | 2D-DP |
-|------------------|------------------|------------------|------------------|
-| Item locations $\theta$ | $N(0,\,1)$ | $N_2(\mathbf{0},\,\mathbf{I}_2)$ | $N_2(\mathbf{0},\,\mathbf{I}_2)$ |
-| Rater discrimination $\alpha_r$ | $N(0,\,4)$ | — | — |
-| Rater orientation $\gamma_r$ | — | $\operatorname{Unif}(0,\,\pi/2)$ | $\gamma_r \sim G,\; G \sim \operatorname{DP}(\alpha_{\mathrm{DP}} G_0)$ |
-| DP concentration $\alpha_{\mathrm{DP}}$ | — | — | $\operatorname{Gamma}(0.5,\,2)$ |
-
-**Identification anchors (2D models):**
-
-- Item 5074 constrained: $\theta_1 > 0$, $\theta_2 < 0$
-- Item 5495 constrained: $\theta_1 < 0$, $\theta_2 > 0$
-
-::: {.callout-warning appearance="minimal"}
-Dimension labels are interpretive summaries of the identified latent space — not independently validated constructs.
-:::
-
-::: notes
-Standard normal prior is a generic, weakly informative prior.
-:::
-
-------------------------------------------------------------------------
-
-## C. Prior sensitivity check: 2D theta scale
+## B. Prior sensitivity check: 2D theta scale
 
 The focal 2D Stan replication was refit under narrower, default, and broader priors on item coordinates:
 
@@ -736,7 +697,7 @@ The narrower prior converges well and gives a similar 2D interpretation. The bro
 
 ------------------------------------------------------------------------
 
-## D. Identification of the two-dimensional latent space
+## C. Identification of the two-dimensional latent space
 
 A 2D latent space is **invariant to rotation and reflection** without constraints — the likelihood is unchanged by any rigid transformation of item coordinates.
 
@@ -761,7 +722,7 @@ ggplot(anchors, aes(x, y)) +
 
 ------------------------------------------------------------------------
 
-## E. MCMC diagnostics: Trace plots
+## D. MCMC diagnostics: Trace plots
 
 ```{r trace, fig.height=4.5}
 mcmc_trace(mcmc_list1d, pars = c(theta_pars, alpha_pars)) +
@@ -773,7 +734,7 @@ mcmc_trace(mcmc_list1d, pars = c(theta_pars, alpha_pars)) +
 
 ------------------------------------------------------------------------
 
-## F. MCMC diagnostics: Autocorrelation and posterior densities
+## E. MCMC diagnostics: Autocorrelation and posterior densities
 
 ::::: columns
 ::: {.column width="50%"}
@@ -797,7 +758,7 @@ Thinning interval of 20 reduces autocorrelation; ESS \> 1,000 for all parameters
 
 ------------------------------------------------------------------------
 
-## G. Posterior predictive check: Item-one choice proportion
+## F. Posterior predictive check: Item-one choice proportion
 
 :::::: columns
 ::: {.column width="33%"}
@@ -817,7 +778,7 @@ All models reproduce the overall balance of item-one choices. This yields the Le
 
 ------------------------------------------------------------------------
 
-## H. Posterior predictive check: Simulated correct choices
+## G. Posterior predictive check: Simulated correct choices
 
 ::::: columns
 ::: {.column width="55%"}
@@ -847,20 +808,7 @@ This check evaluates whether simulated choices match the observed choice **at th
 
 ------------------------------------------------------------------------
 
-## I. Correct choices by item-quality contrast
-
-Predictions vary by how separated the compared items are in the latent space:
-
-- **High/Low** comparisons: highest accuracy — large quality gap provides strong discriminative signal
-- **Within-tier** comparisons: lowest accuracy — items close in latent space are genuinely more ambiguous
-
-::: {.callout-note appearance="minimal"}
-Eight of 15 contrasts (primarily within-quality-tier pairings) have credible intervals crossing zero — the posterior evidence is inconclusive about whether they differ in predictive accuracy. A frequentist ANOVA on the same draws would declare all 15 significant (treating 200 posterior draws as independent observations).
-:::
-
-------------------------------------------------------------------------
-
-## J. DIC and effective number of parameters
+## H. DIC and effective number of parameters
 
 ```{r dic-detail}
 dic_table |>
@@ -887,7 +835,7 @@ The DP model has more formal machinery, but a lower $p_D$ than the 2D model beca
 
 ------------------------------------------------------------------------
 
-## K. Selected-rater model comparison
+## I. Selected-rater model comparison
 
 **Which raters were selected:** raters with $\gamma$ estimates in the middle range of the orientation distribution — those whose perceptual orientations were most similar to each other.
 
@@ -912,7 +860,7 @@ The 1D model benefits more from the restriction — consistent with the claim th
 
 ------------------------------------------------------------------------
 
-## L. 2D versus 2D-DP rater orientation plots
+## J. 2D versus 2D-DP rater orientation plots
 
 ::::: columns
 ::: {.column width="50%"}
@@ -948,7 +896,7 @@ The DP prior can sharpen clustering; substantive interpretation of orientation s
 
 ------------------------------------------------------------------------
 
-## M. RStan replication of the 1D model
+## K. RStan replication of the 1D model
 
 | Aspect                   | MCMCpack       | RStan                 |
 |--------------------------|----------------|-----------------------|
@@ -964,7 +912,7 @@ Stan's HMC explores the joint posterior more thoroughly, yielding slightly wider
 
 ------------------------------------------------------------------------
 
-## M2. RStan replication of the 2D model
+## L. RStan replication of the 2D model
 
 ```{r stan-2d-rep-table}
 library(rstan)
@@ -1033,7 +981,7 @@ Same identification constraints applied in both implementations. Stan yields bro
 
 ------------------------------------------------------------------------
 
-## N. 2D posterior samples: MCMCpack vs. Stan {.smaller}
+## M. 2D posterior samples: MCMCpack vs. Stan {.smaller}
 
 ```{r posterior-density-comparison, fig.width=12, fig.height=5}
 library(patchwork)
@@ -1100,7 +1048,7 @@ make_density_plot(stan_post_df,  stan_means_plot,  "Stan (HMC/NUTS)",
 
 ------------------------------------------------------------------------
 
-## O. Limitations and next steps
+## N. Limitations and next steps
 
 **Current limitations**
 
@@ -1117,7 +1065,7 @@ make_density_plot(stan_post_df,  stan_means_plot,  "Stan (HMC/NUTS)",
 
 ------------------------------------------------------------------------
 
-## P. Key takeaways {.center}
+## O. Key takeaways {.center}
 
 1.  Binary paired-comparison data can hide **multidimensional judgment processes**
 
@@ -1131,7 +1079,7 @@ make_density_plot(stan_post_df,  stan_means_plot,  "Stan (HMC/NUTS)",
 
 ------------------------------------------------------------------------
 
-## Q. Replication repository {.center}
+## P. Replication repository {.center}
 
 Slides, analysis scripts, Stan model files, and replication notes are available at:
 
