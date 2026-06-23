@@ -10,7 +10,7 @@
 //   Item idx_c2 (5495): theta1 < 0, theta2 > 0
 //
 // Priors:
-//   theta1, theta2 ~ Normal(0, theta_sd)  [theta_sd = 2 matches MCMCpack default]
+//   theta1, theta2 ~ Normal(0, theta_sd)  [theta_sd = 1 matches MCMCpack default]
 //   gamma_r        ~ Uniform(0, pi/2)  [rater angle in first quadrant]
 
 data {
@@ -67,7 +67,7 @@ transformed parameters {
 }
 
 model {
-  // Priors: theta_sd = 2 matches MCMCpack Normal(0, 4) variance.
+  // Priors: theta_sd = 1 matches MCMCpack Normal(0, 1) variance.
   theta1_unc    ~ normal(0, theta_sd);
   theta2_unc    ~ normal(0, theta_sd);
   theta1_c1_pos ~ normal(0, theta_sd);

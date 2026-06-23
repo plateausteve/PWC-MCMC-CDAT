@@ -34,12 +34,12 @@ paired comparison model originally estimated with
 `MCMCpack::MCMCpaircompare` using RStan with explicitly specified
 priors. The replication serves two purposes:
 
-1.  **Validation of default priors.** MCMCpack uses Normal(0, 4) priors
-    on both item quality parameters ($\theta_i$) and rater
-    discrimination parameters ($\alpha_r$). By fitting the same model in
-    Stan with these priors made explicit, we can verify that the default
-    prior choices do not distort the inferential conclusions about item
-    quality rankings.
+1.  **Validation of default priors.** MCMCpack uses Normal(0, 1)
+    priors on item quality parameters ($\theta_i$) and, in the 1d
+    model, a Normal(0, 4) prior on rater discrimination parameters
+    ($\alpha_r$). By fitting the same model in Stan with these priors
+    made explicit, we can verify that the default prior choices do not
+    distort the inferential conclusions about item quality rankings.
 
 2.  **Comparison of samplers.** MCMCpack uses a Metropolis-Hastings (MH)
     random walk sampler; RStan uses Hamiltonian Monte Carlo (HMC) via
@@ -60,10 +60,11 @@ $$P(\text{choose item } j_1 \text{ over } j_2 \mid \alpha_r, \theta_{j_1}, \thet
 - $\alpha_r$ — discrimination (sensitivity) of rater $r$
   ($r = 1, \ldots, 12$)
 
-**Priors matching MCMCpack defaults** (`a = 0`, `A = 0.25` $\Rightarrow$
-Normal(0, $\sigma^2 = 4$)):
+**Priors matching MCMCpack defaults**: the item-quality prior is
+Normal(0, 1), and the rater-discrimination prior uses `a = 0`,
+`A = 0.25` ($\Rightarrow$ Normal(0, $\sigma^2 = 4$)):
 
-$$\theta_i \sim \text{Normal}(0,\, 2), \qquad \alpha_r \sim \text{Normal}(0,\, 2),\; \alpha_r > 0$$
+$$\theta_i \sim \text{Normal}(0,\, 1), \qquad \alpha_r \sim \text{Normal}(0,\, 2),\; \alpha_r > 0$$
 
 The positivity constraint on $\alpha_r$ resolves a sign-flip
 non-identifiability: the likelihood is unchanged if all $\theta_i$ and
@@ -73,7 +74,7 @@ throughout the chain; the Stan model matches this behaviour explicitly
 via `vector<lower=0>[R] alpha`.
 
 The Stan model code is stored in `Stan/pwc_1d.stan`. The prior scales
-are passed as data (`theta_sd = 2`, `alpha_sd = 2`) so the same Stan
+are passed as data (`theta_sd = 1`, `alpha_sd = 2`) so the same Stan
 file can be reused for prior sensitivity checks. A
 `generated quantities` block computes the per-observation
 log-likelihood, enabling LOO-IC computation in future work.
@@ -103,7 +104,7 @@ stan_data <- list(
   rater  = rater_index[as.character(pairDataCDAT$rater)],
   # choice = 1 if item j1 was chosen, 0 if item j2 was chosen
   choice = as.integer(pairDataCDAT$choice == pairDataCDAT$itemj1),
-  theta_sd = 2,
+  theta_sd = 1,
   alpha_sd = 2
 )
 
@@ -250,12 +251,14 @@ samplers in high-dimensional, correlated parameter spaces and suggests
 MCMCpack's credible intervals are somewhat anti-conservative.
 
 **Implications for the default-prior argument:** the similarity of
-results across samplers with the same priors confirms that the Normal(0,
-4) default priors do not distort item rankings. The prior is weakly
-informative — it regularises the estimates without determining them —
-which supports the epistemological argument that Bayesian estimation
-with these priors is preferable to frequentist fixed effects, even
-without strong domain-specific prior knowledge.
+results across samplers with the same priors confirms that the
+MCMCpack-matching defaults — Normal(0, 1) for item qualities and
+Normal(0, 4) for 1d rater discriminations — do not distort item
+rankings. These priors are weakly informative: they regularise the
+estimates without determining them, which supports the epistemological
+argument that Bayesian estimation with these priors is preferable to
+frequentist fixed effects, even without strong domain-specific prior
+knowledge.
 
 ------------------------------------------------------------------------
 
@@ -289,11 +292,11 @@ the latent space.
 
 $$\theta_{1,i},\, \theta_{2,i} \sim \text{Normal}(0,\, \sigma_\theta) \qquad \gamma_r \sim \text{Uniform}(0,\, \pi/2)$$
 
-The default replication uses $\sigma_\theta = 2$, matching the MCMCpack
-default Normal(0, 4) variance. The constrained anchor parameters use the
+The default replication uses $\sigma_\theta = 1$, matching the MCMCpack
+default Normal(0, 1) variance. The constrained anchor parameters use the
 same Normal prior truncated to their respective half-lines. The Stan
 model code is stored in `Stan/pwc_2d.stan`, with the prior scale passed
-as data so that narrower and broader priors can be fit for sensitivity
+as data so that broader priors can be fit for sensitivity
 analysis.
 
 ## Data Preparation
@@ -305,7 +308,7 @@ idx_c2 <- which(item_ids == 5495)   # item 5495 -> index 12
 
 stan_data_2d <- c(
   stan_data[c("N", "I", "R", "item1", "item2", "rater", "choice")],
-  list(idx_c1 = idx_c1, idx_c2 = idx_c2, theta_sd = 2)
+  list(idx_c1 = idx_c1, idx_c2 = idx_c2, theta_sd = 1)
 )
 cat("Constraint indices — idx_c1 (item 5074):", idx_c1,
     "| idx_c2 (item 5495):", idx_c2, "\n")
@@ -471,7 +474,8 @@ coordinates are directly comparable across implementations.
 MCMCpack MH sampler explores the bounded $[0, \pi/2]$ gamma space
 efficiently: Stan's gamma CIs are only
 \~`r round(mean(comp_gamma$stan_width / comp_gamma$mcmc_width), 2)`$\times$
-wider than MCMCpack's, compared to \~1.9$\times$ for the 1d theta
+wider than MCMCpack's, compared to
+\~`r round(mean(comparison_1d$width_ratio), 1)`$\times$ for the 1d theta
 parameters. This suggests that MCMCpack's underestimation of posterior
 uncertainty is concentrated in the joint theta/alpha space rather than
 in the constrained gamma space.
@@ -484,8 +488,9 @@ recover the same substantive finding about rater perceptual
 heterogeneity.
 
 **Combined with the 1d replication**, these results confirm that
-MCMCpack's default priors — Normal(0, 4) on thetas, uniform on gamma —
-do not distort item quality estimates or rater orientation inferences.
+MCMCpack's default priors — Normal(0, 1) variance on thetas, Normal(0,
+4) variance on 1d alphas, and uniform on 2d gamma — do not distort item
+quality estimates or rater orientation inferences.
 The primary limitation of the MCMCpack implementation is underestimation
 of posterior uncertainty for theta parameters due to the MH sampler's
 less efficient exploration of the joint posterior relative to Stan's
@@ -501,14 +506,13 @@ identification constraints, likelihood, and rater-orientation prior
 fixed.
 
 The default MCMCpack-matching prior is $\theta_{1,i}, \theta_{2,i}
-\sim \text{Normal}(0, 2)$. The sensitivity fits compare this default
-against a narrower prior, a broader prior, and a separate tuned
-broader-prior run:
+\sim \text{Normal}(0, 1)$. The sensitivity fits compare this default
+against broader priors and a separate tuned very-broad-prior run:
 
-- **Narrower:** $\theta_{1,i}, \theta_{2,i} \sim \text{Normal}(0, 1)$
-- **Default:** $\theta_{1,i}, \theta_{2,i} \sim \text{Normal}(0, 2)$
-- **Broader:** $\theta_{1,i}, \theta_{2,i} \sim \text{Normal}(0, 4)$
-- **Broader, tuned HMC:** same prior as the broader fit, with longer
+- **Default:** $\theta_{1,i}, \theta_{2,i} \sim \text{Normal}(0, 1)$
+- **Broader:** $\theta_{1,i}, \theta_{2,i} \sim \text{Normal}(0, 2)$
+- **Very broad:** $\theta_{1,i}, \theta_{2,i} \sim \text{Normal}(0, 4)$
+- **Very broad, tuned HMC:** same prior as the very broad fit, with longer
   warmup/sampling and stricter NUTS settings
 
 ```{r fit-stan-2d-prior-sensitivity, message=FALSE, results="hide"}
@@ -543,7 +547,7 @@ fit_2d_prior_sensitivity <- function(theta_sd, seed, suffix = NULL,
   }
 }
 
-stan_fit_2d_theta_sd_1 <- fit_2d_prior_sensitivity(theta_sd = 1, seed = 7101)
+stan_fit_2d_theta_sd_2 <- fit_2d_prior_sensitivity(theta_sd = 2, seed = 7102)
 stan_fit_2d_theta_sd_4 <- fit_2d_prior_sensitivity(theta_sd = 4, seed = 7104)
 stan_fit_2d_theta_sd_4_tuned <- fit_2d_prior_sensitivity(
   theta_sd = 4,
@@ -609,10 +613,10 @@ default_theta2_med <- apply(default_draws$theta2, 2, median)
 default_gamma_med  <- apply(default_draws$gamma,  2, median)
 
 prior_sensitivity_2d <- bind_rows(
-  summarize_2d_prior_fit(stan_fit_2d_theta_sd_1, "Narrower", 1),
-  summarize_2d_prior_fit(stan_fit_2d,            "Default",  2),
-  summarize_2d_prior_fit(stan_fit_2d_theta_sd_4, "Broader",  4),
-  summarize_2d_prior_fit(stan_fit_2d_theta_sd_4_tuned, "Broader tuned", 4)
+  summarize_2d_prior_fit(stan_fit_2d,            "Default", 1),
+  summarize_2d_prior_fit(stan_fit_2d_theta_sd_2, "Broader", 2),
+  summarize_2d_prior_fit(stan_fit_2d_theta_sd_4, "Very broad", 4),
+  summarize_2d_prior_fit(stan_fit_2d_theta_sd_4_tuned, "Very broad tuned", 4)
 ) |>
   mutate(
     `Pr(observed choice)` = scales::percent(`Pr(observed choice)`, accuracy = 0.1),
@@ -637,23 +641,23 @@ conclusion changes under plausible prior scales.
 default_prob <- prior_sensitivity_2d |>
   filter(Prior == "Default") |>
   pull(`Pr(observed choice)`)
-narrow_prob <- prior_sensitivity_2d |>
-  filter(Prior == "Narrower") |>
-  pull(`Pr(observed choice)`)
 broad_prob <- prior_sensitivity_2d |>
   filter(Prior == "Broader") |>
   pull(`Pr(observed choice)`)
-tuned_broad_prob <- prior_sensitivity_2d |>
-  filter(Prior == "Broader tuned") |>
+very_broad_prob <- prior_sensitivity_2d |>
+  filter(Prior == "Very broad") |>
+  pull(`Pr(observed choice)`)
+tuned_very_broad_prob <- prior_sensitivity_2d |>
+  filter(Prior == "Very broad tuned") |>
   pull(`Pr(observed choice)`)
 
 cat(
   "For reporting, the key sensitivity statement is: the focal 2d ",
   "posterior predictive summary was ", default_prob,
-  " under the default prior, compared with ", narrow_prob,
-  " under the narrower prior, ", broad_prob,
-  " under the broader prior, and ", tuned_broad_prob,
-  " under the tuned broader-prior run. Interpret the diagnostics first, ",
+  " under the default prior, compared with ", broad_prob,
+  " under the broader prior, ", very_broad_prob,
+  " under the very broad prior, and ", tuned_very_broad_prob,
+  " under the tuned very-broad-prior run. Interpret the diagnostics first, ",
   "then the item-coordinate and gamma correlations with the default fit ",
   "as evidence about whether the ",
   "substantive latent-space interpretation changes materially.",

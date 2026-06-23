@@ -1,6 +1,4 @@
 library(tidyverse)
-library(gganimate)
-library(gifski)
 library(here)
 
 load(here("Out", "mcmc_list2d.Rdata"))
@@ -11,44 +9,51 @@ item_ids <- c("1121", "1154", "1222", "1637", "1995", "3369",
 
 mcmc_mat <- as.matrix(mcmc_list2d[[1]])
 
-# Thin to every 10th draw → 100 frames
-walk_df <- map_dfr(item_ids, \(id) {
-  tibble(
-    iteration = seq_len(nrow(mcmc_mat)),
-    item      = id,
-    theta1    = mcmc_mat[, paste0("theta1.", id)],
-    theta2    = mcmc_mat[, paste0("theta2.", id)]
+if (requireNamespace("gganimate", quietly = TRUE) &&
+    requireNamespace("gifski", quietly = TRUE)) {
+  # Thin to every 10th draw -> 100 frames
+  walk_df <- map_dfr(item_ids, \(id) {
+    tibble(
+      iteration = seq_len(nrow(mcmc_mat)),
+      item      = id,
+      theta1    = mcmc_mat[, paste0("theta1.", id)],
+      theta2    = mcmc_mat[, paste0("theta2.", id)]
+    )
+  }) |>
+    filter(iteration %% 10 == 0) |>
+    mutate(item = factor(item, levels = item_ids))
+
+  anim <- ggplot(walk_df, aes(x = theta1, y = theta2,
+                               color = item, group = item)) +
+    geom_path(alpha = 0.45, linewidth = 0.4) +
+    geom_point(size = 1.8) +
+    scale_color_manual(
+      values = setNames(scales::hue_pal()(16), item_ids),
+      name = "Item"
+    ) +
+    labs(
+      title = "2D Posterior MH Random Walk - Iteration {frame_along}",
+      x     = expression(theta[1]),
+      y     = expression(theta[2])
+    ) +
+    theme_minimal(base_size = 13) +
+    coord_fixed() +
+    gganimate::transition_reveal(iteration)
+
+  gganimate::animate(
+    anim,
+    nframes    = n_distinct(walk_df$iteration),
+    fps        = 5,
+    end_pause  = 10,   # 2-second hold at last frame (10 frames x 5fps)
+    width      = 700,
+    height     = 600,
+    renderer   = gganimate::gifski_renderer(loop = TRUE)
   )
-}) |>
-  filter(iteration %% 10 == 0) |>
-  mutate(item = factor(item, levels = item_ids))
 
-anim <- ggplot(walk_df, aes(x = theta1, y = theta2,
-                             color = item, group = item)) +
-  geom_path(alpha = 0.45, linewidth = 0.4) +
-  geom_point(size = 1.8) +
-  scale_color_manual(
-    values = setNames(scales::hue_pal()(16), item_ids),
-    name = "Item"
-  ) +
-  labs(
-    title = "2D Posterior MH Random Walk — Iteration {frame_along}",
-    x     = expression(theta[1]),
-    y     = expression(theta[2])
-  ) +
-  theme_minimal(base_size = 13) +
-  coord_fixed() +
-  transition_reveal(iteration)
-
-animate(anim,
-        nframes    = n_distinct(walk_df$iteration),
-        fps        = 5,
-        end_pause  = 10,   # 2-second hold at last frame (10 frames × 5fps)
-        width      = 700,
-        height     = 600,
-        renderer   = gifski_renderer(loop = TRUE))
-
-anim_save(here("Out", "mcmc_walk_2d.gif"))
+  gganimate::anim_save(here("Out", "mcmc_walk_2d.gif"))
+} else {
+  message("Skipping animation because gganimate or gifski is unavailable.")
+}
 
 # --- Posterior sample density plots: build both datasets first, then shared limits ---
 posterior_df <- map_dfr(item_ids, \(id) {
