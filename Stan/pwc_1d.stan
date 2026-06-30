@@ -4,7 +4,7 @@
 // Model:
 //   P(choose item j1 over j2) = Phi(alpha_r * (theta_j1 - theta_j2))
 //
-// Priors matching MCMCpack defaults when theta_sd = alpha_sd = 2:
+// Priors matching MCMCpack defaults when theta_sd = 1 and alpha_sd = 2:
 //   theta_i ~ Normal(0, theta_sd)
 //   alpha_r ~ Normal(0, alpha_sd), constrained > 0 to resolve sign-flip non-identifiability
 //   (MCMCpack initialises alpha=1 and stays in the positive mode; this matches that)
@@ -27,7 +27,8 @@ parameters {
 }
 
 model {
-  // Priors: theta_sd = alpha_sd = 2 matches MCMCpack's Normal(0, 4) variance.
+  // Priors: theta_sd = 1 matches MCMCpack theta Normal(0, 1);
+  // alpha_sd = 2 matches MCMCpack alpha Normal(0, 4) variance.
   theta ~ normal(0, theta_sd);
   alpha ~ normal(0, alpha_sd);   // half-normal due to lower=0 constraint
 
