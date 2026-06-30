@@ -199,7 +199,7 @@ This empirical example comes from fourth-grade drawings for the Clark Drawing Ab
 
 A Bayesian approach is appropriate for modeling and quantifying uncertainty, especially when the data are sparse.the random variable parameters of the model match the ontology of art education better than frequentist fixed effects and random error.
 
-The art context is useful because heterogeneous judgment is easy to imagine here, but the target contribution is methodological. Similar issues arise in other pairwise choice tasks, rankings, and constructed-response scoring—settings where human judgment is compressed into simple observed responses.
+The art context is useful because heterogeneous judgment is easy to imagine here, but the target contribution is methodological. Similar issues arise in other pairwise choice tasks, rankings, and constructed-response scoring—settings where human judgment is compressed into simple observed responses. Even benchmarking LLM responses could rely on human judgment about the quality of human and LLM responses.
 :::
 
 ------------------------------------------------------------------------
